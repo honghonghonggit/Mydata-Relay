@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # 개발용 인증서 생성 (Git Bash 또는 WSL). 결과는 certs/ (커밋 금지)
 set -euo pipefail
+export MSYS_NO_PATHCONV=1  # Git Bash가 "/CN=..."를 윈도우 경로로 바꾸지 않게 한다
 cd "$(dirname "$0")/.."
 mkdir -p certs && cd certs
 rm -f *.pem *.csr *.srl *.ext
