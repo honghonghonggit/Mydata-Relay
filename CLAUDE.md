@@ -19,7 +19,7 @@
 - agent-mock/agent.py: 가상 대리인(Python, cryptography 필요). mTLS 접속 + 본문 서명
 - web/: 정보주체 화면(Vite, TypeScript, jose). 브라우저에서 키 생성과 복호화
 - scripts/: gen-dev-certs.sh(개발 인증서), e2e.cjs(2단계 확인, 서비스가 떠 있어야 함)
-- attack-lab/: run.py(공격 비교), bench.py(부하), concurrency.py(철회 동시성), faults.py(기관 장애). 서버를 직접 띄우므로 실행 전 서버를 끌 것. 결과는 results/, 문서는 scripts/make-results-doc.py가 docs/RESULTS.md 생성
+- attack-lab/: run.py(공격 비교), bench.py(부하), concurrency.py(철회 동시성), faults.py(기관 장애). 서버를 따로 띄우고 DB relay_lab_N을 써서 개발용 서버·DB와 섞이지 않음. bench는 다른 작업 없이 혼자 돌릴 것. 결과는 results/, 문서는 scripts/make-results-doc.py가 docs/RESULTS.md 생성
 - docker-compose.yml: PostgreSQL
 
 ## 명령 (Windows)

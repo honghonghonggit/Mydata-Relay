@@ -2,6 +2,8 @@
 
   python attack-lab/concurrency.py [--quick]   → results/concurrency.csv, results/concurrency.md
 
+두 번째 실험(results/burst.csv): 동시에 몰아 보낸 요구가 호출 한도와 nonce 검사를 넘는지. no-lock(D8L)은 접수 잠금만 끈 것.
+
 설정: full(철회 재확인 켬) / no-recheck(D6R: 기관 호출 뒤 재확인만 끔) / no-revocation-check(D6: 철회 확인 전부 끔)
 시도마다 새 정보주체·위임·대리인. 워커 8개가 요구를 계속 보내는 중에 철회한다.
 서버 쪽 판정: 위임 행의 revoked_at보다 늦은 completed_at을 가진 COMPLETED 요구 = 위반(철회 뒤에 전달됨).
@@ -10,7 +12,7 @@
 import argparse
 import csv
 import sys
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -18,7 +20,9 @@ import psycopg  # noqa: E402
 
 from lab.common import CA, ROOT, race  # noqa: E402
 from lab.stack import Stack, preflight  # noqa: E402
+from lab.systems import BURST, LIMIT_T8  # noqa: E402
 
+BURST_CONFIGS = {"full": "", "no-lock": "D8L"}
 CONFIGS = {"full": "", "no-recheck": "D6R", "no-revocation-check": "D6"}
 
 
@@ -43,6 +47,19 @@ def run_config(name, off, slot, trials):
     return [name, trials, completed, blocked, viol_total, viol_trials, client_ok, inflight_total]
 
 
+def run_burst(name, off, slot, trials):
+    """새 대리인(한도 분당 5회)이 요구 30개를 한꺼번에 보낸다. 같은 nonce 30개도 한꺼번에 보낸다."""
+    passed, same_nonce = [], []
+    with Stack(f"burst-{name}", relay_off=off, slot=slot) as st, ThreadPoolExecutor(BURST) as ex:
+        c = st.system(CA())
+        for _ in range(trials):
+            ident, _, _, d = c.setup(limit=LIMIT_T8)
+            passed.append(sum(ex.map(lambda _: c.delivered(c.request(ident, d, ["balance"])), range(BURST))))
+            ident, _, _, d = c.setup()
+            same_nonce.append(sum(ex.map(lambda _: c.delivered(c.request(ident, d, ["balance"], nonce="same")), range(BURST))))
+    return [name, trials, BURST, LIMIT_T8, sum(n > LIMIT_T8 for n in passed), max(passed), sum(n > 1 for n in same_nonce), max(same_nonce)]
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--quick", action="store_true")
@@ -54,7 +71,12 @@ def main():
     trials = 10 if a.quick else 60
     with ProcessPoolExecutor(len(CONFIGS)) as pool:   # 설정 3개를 서로 다른 슬롯(포트, DB)에서 동시에
         rows = [f.result() for f in [pool.submit(run_config, n, off, i, trials) for i, (n, off) in enumerate(CONFIGS.items())]]
-    for r in rows:
+        burst = [f.result() for f in [pool.submit(run_burst, n, off, i, trials) for i, (n, off) in enumerate(BURST_CONFIGS.items())]]
+    with open(out / "burst.csv", "w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["config", "trials", "burst", "limit", "trials_over_limit", "max_delivered", "trials_nonce_reused", "max_same_nonce_delivered"])
+        w.writerows(burst)
+    for r in rows + burst:
         print(" ", r, flush=True)
     hdr = ["config", "trials", "completed_requests", "revoked_in_flight", "server_violations", "trials_with_violation",
            "client_post_ack_delivered_trials", "client_inflight_completed"]

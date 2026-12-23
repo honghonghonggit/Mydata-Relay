@@ -31,7 +31,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 /**
  * 전송요구 처리: 검증 → 상태 기록 → 토큰 발급 → 기관 호출.
- * 상태: RECEIVED → VERIFIED → TRANSFERRING → COMPLETED, 예외는 REJECTED / FAILED. (REVOKED는 4단계)
+ * 상태: RECEIVED → VERIFIED → TRANSFERRING → COMPLETED, 예외는 REJECTED / FAILED / REVOKED(기관 호출 중 철회).
  * 대리인 반환값은 저장하지 않는다(전달만). 재시도(같은 멱등키)에는 저장된 상태만 돌려준다.
  */
 @Service
@@ -74,44 +74,61 @@ public class TransferService {
         return new Result(null, "REJECTED", RejectReason.BAD_SIGNATURE, null);
     }
 
-    public Result create(UUID agentId, Command cmd) {
+    /** 접수 판정 결과. replay가 있으면 재시도라 저장된 상태를 그대로 돌려준다. reason이 있으면 거절. */
+    private record Admission(Result replay, UUID id, UUID subjectId, String jwk, RejectReason reason) {
+    }
+
+    /**
+     * 접수 판정(재시도 확인, 검증, 행 기록)을 한 트랜잭션으로 묶고 대리인 행을 먼저 잠근다.
+     * 호출 한도와 nonce는 "세어 보고 → 넣는" 검사라서, 잠그지 않으면 동시에 온 요구들이 서로를 못 보고 함께 통과한다.
+     * 잠금은 대리인별이라 다른 대리인의 요구는 기다리지 않는다. 느린 기관 호출은 이 트랜잭션 밖에서 한다.
+     */
+    private Admission admit(UUID agentId, Command cmd) {
+        if (!defenses.off("D8") && !defenses.off("D8L")) // D8L: 평가 전용(잠금만 끄기)
+            jdbc.sql("SELECT id FROM agent WHERE id=? FOR NO KEY UPDATE").param(agentId).query(UUID.class).single();
+
         Optional<Result> replay = jdbc.sql("SELECT id, status, reject_reason FROM transfer_request WHERE agent_id=? AND idempotency_key=?")
                 .params(agentId, cmd.idempotencyKey())
                 .query((rs, n) -> new Result(rs.getObject("id", UUID.class), rs.getString("status"),
                         rs.getString("reject_reason") == null ? null : RejectReason.valueOf(rs.getString("reject_reason")), null))
                 .optional();
-        if (replay.isPresent()) return replay.get();
+        if (replay.isPresent()) return new Admission(replay.get(), null, null, null, null);
 
         Delegation d = loadDelegation(cmd.delegationId());
         Set<String> agreed = Set.copyOf(jdbc.sql("SELECT field FROM agent_agreement WHERE agent_id=? AND provider_id=?")
                 .params(agentId, cmd.providerId()).query(String.class).list());
         boolean nonceUsed = jdbc.sql("SELECT count(*) FROM transfer_request WHERE agent_id=? AND nonce=?")
                 .params(agentId, cmd.nonce()).query(Integer.class).single() > 0;
-        boolean overLimit = overRateLimit(agentId, cmd);
         VerificationResult v = verifier.verify(d, new Request(agentId, cmd.providerId(), cmd.fields()), agreed,
-                new Context(nonceUsed, overLimit), Instant.now());
-
-        UUID id = UUID.randomUUID();
-        UUID subjectId = d == null ? null : jdbc.sql("SELECT subject_id FROM delegation WHERE id=?").params(cmd.delegationId())
-                .query(UUID.class).optional().orElse(null);
-        if (!v.ok()) {
-            // 위임이 없거나 nonce가 중복이면 행을 만들 수 없다(FK, UNIQUE). 감사 로그에는 남는다.
-            if (v.reason() == RejectReason.DELEGATION_NOT_FOUND || v.reason() == RejectReason.DUPLICATE_NONCE)
-                return reject(null, agentId, subjectId, cmd, v.reason());
-            if (!insert(id, agentId, cmd, "REJECTED", v.reason()))
-                return reject(null, agentId, subjectId, cmd, RejectReason.DUPLICATE_NONCE);
-            return reject(id, agentId, subjectId, cmd, v.reason());
-        }
+                new Context(nonceUsed, overRateLimit(agentId, cmd)), Instant.now());
+        UUID subjectId = d == null ? null : jdbc.sql("SELECT subject_id FROM delegation WHERE id=?").param(cmd.delegationId())
+                .query(UUID.class).single();
+        RejectReason reason = v.reason();
+        // 위임이 없거나 nonce가 중복이면 행을 만들 수 없다(FK, UNIQUE). 감사 로그에는 남는다.
+        if (reason == RejectReason.DELEGATION_NOT_FOUND || reason == RejectReason.DUPLICATE_NONCE)
+            return new Admission(null, null, subjectId, null, reason);
         // 정보주체의 현재 공개키. 없으면 암호화할 수 없으므로 기관을 호출하지 않는다.
         String jwk = jdbc.sql("SELECT public_jwk FROM subject_key WHERE subject_id=? AND revoked_at IS NULL ORDER BY created_at DESC LIMIT 1")
                 .param(subjectId).query(String.class).optional().orElse(null);
-        if (jwk == null) {
-            if (!insert(id, agentId, cmd, "REJECTED", RejectReason.NO_SUBJECT_KEY))
-                return reject(null, agentId, subjectId, cmd, RejectReason.DUPLICATE_NONCE);
-            return reject(id, agentId, subjectId, cmd, RejectReason.NO_SUBJECT_KEY);
+        if (reason == null && jwk == null) reason = RejectReason.NO_SUBJECT_KEY;
+        UUID id = UUID.randomUUID();
+        insert(id, agentId, cmd, reason == null ? "VERIFIED" : "REJECTED", reason);
+        return new Admission(null, id, subjectId, jwk, reason);
+    }
+
+    public Result create(UUID agentId, Command cmd) {
+        Admission adm;
+        try {
+            adm = tx.execute(st -> admit(agentId, cmd));
+        } catch (DuplicateKeyException e) {
+            // 잠금이 없더라도 DB의 UNIQUE가 같은 nonce를 하나만 받아들인다(마지막 방어선)
+            return reject(null, agentId, null, cmd, RejectReason.DUPLICATE_NONCE);
         }
-        if (!insert(id, agentId, cmd, "VERIFIED", null))
-            return reject(null, agentId, subjectId, cmd, RejectReason.DUPLICATE_NONCE);
+        if (adm.replay() != null) return adm.replay();
+        UUID id = adm.id();
+        UUID subjectId = adm.subjectId();
+        String jwk = adm.jwk();
+        if (adm.reason() != null) return reject(id, agentId, subjectId, cmd, adm.reason());
 
         String baseUrl = jdbc.sql("SELECT base_url FROM provider WHERE id=?").params(cmd.providerId())
                 .query(String.class).single();
@@ -240,10 +257,11 @@ public class TransferService {
     }
 
     private Delegation loadDelegation(UUID id) {
-        return jdbc.sql("SELECT id, agent_id, provider_id, expires_at, revoked_at FROM delegation WHERE id=?").params(id)
+        // 항목을 먼저 따로 읽는다. 조회 콜백 안에서 또 조회하면 요청 하나가 DB 연결을 두 개 잡아, 요구가 몰릴 때 서로 기다리다 멈춘다.
+        Set<String> items = Set.copyOf(jdbc.sql("SELECT field FROM delegation_item WHERE delegation_id=?")
+                .param(id).query(String.class).list());
+        return jdbc.sql("SELECT agent_id, provider_id, expires_at, revoked_at FROM delegation WHERE id=?").param(id)
                 .query((rs, n) -> {
-                    Set<String> items = Set.copyOf(jdbc.sql("SELECT field FROM delegation_item WHERE delegation_id=?")
-                            .params(id).query(String.class).list());
                     OffsetDateTime rev = rs.getObject("revoked_at", OffsetDateTime.class);
                     return new Delegation(id, rs.getObject("agent_id", UUID.class), rs.getString("provider_id"), items,
                             rs.getObject("expires_at", OffsetDateTime.class).toInstant(), rev == null ? null : rev.toInstant());
@@ -261,18 +279,14 @@ public class TransferService {
         return recent >= limit;
     }
 
-    private boolean insert(UUID id, UUID agentId, Command c, String status, RejectReason reason) {
-        try {
-            jdbc.sql("INSERT INTO transfer_request (id, delegation_id, agent_id, nonce, idempotency_key, fields, status, reject_reason) VALUES (?,?,?,?,?,?,?,?)")
-                    .params(id, c.delegationId(), agentId,
-                            // D1을 끄면 DB의 nonce UNIQUE도 피하도록 값을 매번 다르게 저장한다(평가 전용).
-                            defenses.off("D1") ? c.nonce() + "#" + UUID.randomUUID() : c.nonce(), c.idempotencyKey(),
-                            String.join(",", c.fields().stream().sorted().toList()), status, reason == null ? null : reason.name())
-                    .update();
-            return true;
-        } catch (DuplicateKeyException e) {
-            return false; // 동시 재전송: UNIQUE 제약이 마지막 방어선
-        }
+    private void insert(UUID id, UUID agentId, Command c, String status, RejectReason reason) {
+        // now()는 트랜잭션 시작 시각이라 잠금을 기다린 시간만큼 과거가 된다. 한도 계산이 어긋나지 않게 clock_timestamp()를 쓴다.
+        jdbc.sql("INSERT INTO transfer_request (id, delegation_id, agent_id, nonce, idempotency_key, fields, status, reject_reason, created_at) VALUES (?,?,?,?,?,?,?,?,clock_timestamp())")
+                .params(id, c.delegationId(), agentId,
+                        // D1을 끄면 DB의 nonce UNIQUE도 피하도록 값을 매번 다르게 저장한다(평가 전용).
+                        defenses.off("D1") ? c.nonce() + "#" + UUID.randomUUID() : c.nonce(), c.idempotencyKey(),
+                        String.join(",", c.fields().stream().sorted().toList()), status, reason == null ? null : reason.name())
+                .update();
     }
 
     private void setStatus(UUID id, String status) {

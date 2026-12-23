@@ -12,7 +12,7 @@
 - 60초 일회용 토큰: 기관 전용, 항목 지정, relay 인증서에 묶음(RFC 8705).
 - 내용을 못 보는 중계: 기관이 정보주체 공개키로 암호화(JWE)하고 브라우저에서만 복호화합니다.
 - 위변조를 탐지하는 감사 로그: 해시 연결과 DB 밖에 보관하는 서명된 앵커.
-- 공격 12종과 방어 11개를 하나씩 끈 비교 실험, 부하 측정, 철회 동시성 실험.
+- 공격 10종(세부 12개)과 방어를 하나씩 끈 변형 11개의 비교 실험, 부하 측정, 철회 동시성 실험.
 
 ## 결과
 수치는 실험 결과 파일에서 자동으로 만든 문서에 있습니다: [docs/RESULTS.md](docs/RESULTS.md). 평가 설계와 예상(실험 전 커밋)은 [docs/EVALUATION.md](docs/EVALUATION.md), 핵심 코드 설명은 [docs/CODE_GUIDE.md](docs/CODE_GUIDE.md), 한계는 [docs/PROJECT_BRIEF.md](docs/PROJECT_BRIEF.md)에 있습니다.
@@ -35,7 +35,7 @@
 ```
 cd C:\포트폴리오\Mydata-Relay
 python -m pip install -r attack-lab\requirements.txt
-cd web
+cd C:\포트폴리오\Mydata-Relay\web
 npm ci
 ```
 2. DB 준비 (Docker가 있으면)
@@ -53,10 +53,10 @@ cd /c/포트폴리오/Mydata-Relay
 ```
 cd C:\포트폴리오\Mydata-Relay\relay
 mvn package -DskipTests
-cd ..\provider-mock
+cd C:\포트폴리오\Mydata-Relay\provider-mock
 mvn package -DskipTests
 ```
-5. 서버 띄우기 (터미널 4개)
+5. 서버 띄우기 (cmd 터미널 4개. PowerShell에서는 `set A=B` 대신 `$env:A="B"`)
 ```
 cd C:\포트폴리오\Mydata-Relay\relay
 java -jar target\relay-0.1.0-SNAPSHOT.jar
@@ -91,11 +91,11 @@ python agent-mock\agent.py request --delegation <위임 id> --provider sec-a --f
 ```
 cd C:\포트폴리오\Mydata-Relay\relay
 mvn test
-cd ..\provider-mock
+cd C:\포트폴리오\Mydata-Relay\provider-mock
 mvn test
 ```
-- 전체 흐름 점검(서버와 web을 띄운 상태, Playwright 필요): `node scripts\e2e.cjs`
-- 공격 비교 실험(서버를 끄고 실행, 수십 분): `python attack-lab\run.py` → `results\results.csv`, `results\summary.md`
+- 전체 흐름 점검(서버와 web을 띄운 상태, Playwright와 psql 필요. 개발 DB를 비우므로 주의. Git Bash나 Linux에서 실행): `node scripts\e2e.cjs`
+- 공격 비교 실험(개발용 서버와 DB는 건드리지 않음, 4코어에서 5분 안팎): `python attack-lab\run.py` → `results\results.csv`, `results\summary.md`
 - 부하 측정: `python attack-lab\bench.py`, 철회 동시성: `python attack-lab\concurrency.py`, 기관 장애: `python attack-lab\faults.py`
 - 결과 문서 다시 만들기: `python scripts\make-results-doc.py`
 

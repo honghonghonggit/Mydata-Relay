@@ -1,7 +1,7 @@
 """가상 대리인. 인증서로 mTLS 접속하고 요구 본문에 서명해 relay에 전송요구를 보낸다.
 
 사용 예 (프로젝트 루트에서):
-  python agent-mock/agent.py register --subject-name x --agreements sec-a:balance:5,sec-a:holdings:5
+  python agent-mock/agent.py register --agreements sec-a:balance:5,sec-a:holdings:5
   python agent-mock/agent.py request --delegation <id> --provider sec-a --fields balance
 의존성: python -m pip install cryptography
 """
