@@ -27,10 +27,11 @@ build() { # 모듈 폴더
 
 setup() {
   start_db
+  # 이 컨테이너의 sudo는 root로만 비밀번호 없이 되므로 runuser로 postgres 계정을 쓴다
   # 컨테이너를 새로 만들면 DB가 비므로, 폴더에 남은 옛 감사 앵커도 함께 비워야 검증이 어긋나지 않는다
-  if ! sudo -u postgres psql -Atc "SELECT 1 FROM pg_roles WHERE rolname='relay'" | grep -q 1; then
-    sudo -u postgres psql -qc "CREATE ROLE relay LOGIN PASSWORD 'relay'"
-    sudo -u postgres createdb -O relay -E UTF8 -T template0 relay
+  if ! sudo runuser -u postgres -- psql -Atc "SELECT 1 FROM pg_roles WHERE rolname='relay'" | grep -q 1; then
+    sudo runuser -u postgres -- psql -qc "CREATE ROLE relay LOGIN PASSWORD 'relay'"
+    sudo runuser -u postgres -- createdb -O relay -E UTF8 -T template0 relay
     rm -f relay/anchors/anchors.jsonl
   fi
   certs_ok || ./scripts/gen-dev-certs.sh
