@@ -1,0 +1,14 @@
+package dev.mydatarelay.relay.verify;
+
+public enum RejectReason {
+    DELEGATION_NOT_FOUND,
+    DELEGATION_OTHER_AGENT,
+    DELEGATION_REVOKED,
+    DELEGATION_EXPIRED,
+    PROVIDER_MISMATCH,
+    FIELD_NOT_DELEGATED,
+    FIELD_NOT_AGREED,
+    NO_FIELDS,
+    DUPLICATE_NONCE,
+    RATE_LIMITED
+}

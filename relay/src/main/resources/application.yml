@@ -1,0 +1,10 @@
+spring:
+  datasource:
+    url: ${RELAY_DB_URL:jdbc:postgresql://localhost:5432/relay}
+    username: ${RELAY_DB_USER:relay}
+    password: ${RELAY_DB_PASSWORD:relay}
+  jpa:
+    hibernate:
+      ddl-auto: validate
+  flyway:
+    enabled: true

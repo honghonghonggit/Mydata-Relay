@@ -1,0 +1,12 @@
+target/
+.idea/
+*.iml
+.env
+*.pem
+*.key
+*.p12
+*.jks
+certs/
+node_modules/
+__pycache__/
+results/*.csv
