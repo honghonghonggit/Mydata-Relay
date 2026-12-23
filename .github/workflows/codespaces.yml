@@ -22,6 +22,8 @@ jobs:
         run: |
           devcontainer exec --workspace-folder . curl -sf -o /dev/null -H "Host: demo-5173.app.github.dev" http://127.0.0.1:5173/
           devcontainer exec --workspace-folder . curl -sf -X POST -H "Host: demo-5173.app.github.dev" -H "Origin: https://demo-5173.app.github.dev" -H "Content-Type: application/json" -d '{"displayName":"합성"}' http://127.0.0.1:5173/api/subjects
+      - name: 요구 보내기 명령(없는 위임이면 거절 응답이 와야 함)
+        run: devcontainer exec --workspace-folder . bash -c './scripts/demo.sh request 00000000-0000-0000-0000-000000000000 | tee /dev/stderr | grep -q DELEGATION'
       - name: 화면 포함 전체 흐름
         run: |
           devcontainer exec --workspace-folder . bash -lc 'mkdir -p /tmp/pw && cd /tmp/pw && npm init -y >/dev/null && npm i --no-audit --no-fund playwright && npx playwright install --with-deps chromium'
