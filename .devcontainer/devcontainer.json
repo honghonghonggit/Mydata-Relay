@@ -1,0 +1,12 @@
+{
+  "name": "Mydata-Relay",
+  "build": { "dockerfile": "Dockerfile" },
+  "features": { "ghcr.io/devcontainers/features/node:1": { "version": "22" } },
+  // 처음 만들 때 한 번: DB, 인증서, 빌드. 서버는 터미널에서 ./scripts/demo.sh start 로 띄운다
+  "postCreateCommand": "./scripts/demo.sh setup",
+  "forwardPorts": [5173],
+  "portsAttributes": {
+    "5173": { "label": "화면", "onAutoForward": "openBrowserOnce" }
+  },
+  "otherPortsAttributes": { "onAutoForward": "ignore" }
+}

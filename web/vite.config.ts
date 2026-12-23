@@ -5,6 +5,7 @@ import { defineConfig } from "vite";
 export default defineConfig({
   server: {
     port: 5173,
+    allowedHosts: [".app.github.dev"], // GitHub Codespaces가 붙이는 주소
     proxy: { "/api": { target: "https://localhost:8443", secure: false } },
   },
 });

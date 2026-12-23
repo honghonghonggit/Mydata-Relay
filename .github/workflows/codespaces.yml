@@ -1,0 +1,30 @@
+# Codespaces 설정(.devcontainer)과 같은 컨테이너를 만들어 준비, 실행, 전체 흐름을 확인한다.
+name: codespaces
+on:
+  push:
+    branches: [main]
+    paths: [".devcontainer/**", "scripts/**", "web/**", "relay/**", "provider-mock/**", "agent-mock/**", ".github/workflows/codespaces.yml"]
+  workflow_dispatch:
+jobs:
+  demo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm install -g @devcontainers/cli@0.93.0
+      - name: 컨테이너 만들기와 자동 준비
+        run: devcontainer up --workspace-folder .
+      - name: 서버 띄우기(두 번째 실행도 되는지 포함)
+        run: |
+          devcontainer exec --workspace-folder . ./scripts/demo.sh start
+          devcontainer exec --workspace-folder . ./scripts/demo.sh start
+      - name: Codespaces 주소로 온 요청을 화면이 받는지
+        run: |
+          devcontainer exec --workspace-folder . curl -sf -o /dev/null -H "Host: demo-5173.app.github.dev" http://127.0.0.1:5173/
+          devcontainer exec --workspace-folder . curl -sf -X POST -H "Host: demo-5173.app.github.dev" -H "Origin: https://demo-5173.app.github.dev" -H "Content-Type: application/json" -d '{"displayName":"합성"}' http://127.0.0.1:5173/api/subjects
+      - name: 화면 포함 전체 흐름
+        run: |
+          devcontainer exec --workspace-folder . bash -lc 'mkdir -p /tmp/pw && cd /tmp/pw && npm init -y >/dev/null && npm i --no-audit --no-fund playwright && npx playwright install --with-deps chromium'
+          devcontainer exec --workspace-folder . bash -lc 'NODE_PATH=/tmp/pw/node_modules RELAY_LOG=/tmp/mydata-relay/relay.log node scripts/e2e.cjs'
+      - if: failure()
+        run: devcontainer exec --workspace-folder . bash -c 'tail -n 60 /tmp/mydata-relay/*.log'

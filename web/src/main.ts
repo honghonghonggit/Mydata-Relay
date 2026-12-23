@@ -67,7 +67,7 @@ async function refresh() {
   $("delegations").querySelector("tbody")!.innerHTML = ds.map((d: any) => {
     const state = d.revokedAt ? "철회됨" : new Date(d.expiresAt) < new Date() ? "만료" : "유효";
     const btn = state === "유효" ? `<button data-revoke="${esc(d.id)}">철회</button>` : "";
-    return `<tr><td>${esc(d.agentName)}</td><td>${esc(d.providerId)}</td><td>${esc(d.fields)}</td><td>${esc(d.purpose)}</td><td>${esc(d.expiresAt)}</td><td>${state}</td><td>${btn}</td></tr>`;
+    return `<tr><td>${esc(d.agentName)}</td><td>${esc(d.providerId)}</td><td>${esc(d.fields)}</td><td>${esc(d.purpose)}</td><td>${esc(d.expiresAt)}</td><td>${state}</td><td><code>${esc(d.id)}</code></td><td>${btn}</td></tr>`;
   }).join("");
   const ts = await api("GET", `/api/me/transfers?subjectId=${subjectId}`);
   $("transfers").querySelector("tbody")!.innerHTML = ts.map((t: any) =>
