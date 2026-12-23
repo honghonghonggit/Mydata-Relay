@@ -146,7 +146,7 @@ API 초안:
 
 ## 8. 기술 스택과 일정
 
-스택: Java 21, Spring Boot 4.1.x, Spring Security, JPA, PostgreSQL, Flyway, Testcontainers / React, TypeScript, Vite, WebCrypto와 jose / k6, Docker Compose, GitHub Actions. 공격 도구는 Python. 전부 무료.
+스택: Java 21, Spring Boot 4.1.x, Spring Security, JDBC(JdbcClient), PostgreSQL, Flyway, Testcontainers / React, TypeScript, Vite, WebCrypto와 jose / k6, Docker Compose, GitHub Actions. 공격 도구는 Python. 전부 무료.
 - Spring Boot 4.0은 2026-12-31에 지원이 끝나므로 쓰지 않는다. [6] 정확한 버전은 프로젝트 생성 시 start.spring.io에서 확인한다.
 - 데모는 로컬 Docker Compose와 시연 영상이 기본이다. 무료 배포 서비스는 앞단에서 TLS를 끝내는 경우가 많아 mTLS를 그대로 보여 주기 어렵다. 공개 배포는 web 화면만 5단계에서 검토한다.
 
@@ -174,6 +174,7 @@ API 초안:
 
 - 설계와 결정은 Claude 대화에서, 구현은 Claude Code에서 한다.
 - 각 단계가 끝나면 사용자가 핵심 코드를 직접 설명할 수 있는지 확인하고 넘어간다. 특히 토큰 검증, 철회 동시성, 감사 로그.
+- 혼자 하는 프로젝트라 브랜치를 만들지 않고 main에서 바로 작업하고 커밋·푸시한다. (2026-12-23 결정)
 - 커밋과 PR에 Claude를 공동 작성자로 남기지 않는다.
 - 인증서 개인키와 `.env`는 커밋하지 않는다. 개발용 인증서는 스크립트로 만든다.
 - README에는 교육·포트폴리오 목적, 합성 데이터 사용, 코스콤 및 실제 마이데이터 시스템과 무관함을 적는다.
@@ -194,3 +195,4 @@ API 초안:
 
 - 2026-12-23: 최초 작성
 - 2026-12-23: 이름을 Mydata-Relay로 확정, 로컬 폴더와 레포 주소 반영
+- 2026-12-23: 캡스톤 안 함, 가상 기관(증권사 sec-a, 공공기관 pub-b), 레포 공개로 확정. 브랜치 없이 main에서 작업. JPA 대신 JdbcClient 사용(철회 동시성에서 SQL을 직접 다루기 위해). 1단계 구현 시작

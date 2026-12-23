@@ -1,0 +1,22 @@
+server:
+  port: ${PROVIDER_PORT:8444}
+  ssl:
+    bundle: provider
+    client-auth: need
+spring:
+  ssl:
+    bundle:
+      pem:
+        provider:
+          keystore:
+            certificate: ${CERT_DIR:../certs}/provider.pem
+            private-key: ${CERT_DIR:../certs}/provider-key.pem
+          truststore:
+            certificate: ${CERT_DIR:../certs}/ca.pem
+provider:
+  id: ${PROVIDER_ID:sec-a}
+  # 1단계 임시: relay와 공유하는 HMAC 비밀. 2단계에서 relay 인증서 묶음 토큰으로 교체.
+  token-secret: ${PROVIDER_TOKEN_SECRET:dev-only-shared-secret}
+  fields:
+    sec-a: balance,holdings,trades
+    pub-b: income,insurance

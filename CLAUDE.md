@@ -4,6 +4,7 @@
 
 ## 규칙
 - 한국어로 답한다. 요청한 범위만 하고 수정은 최소로 한다.
+- 브랜치를 만들지 않고 main에서 바로 작업하고 적당한 시점에 커밋·푸시한다.
 - 커밋과 PR에 Claude를 공동 작성자로 남기지 않는다.
 - 인증서 개인키, .env, 비밀값은 커밋하지 않는다. 개발용 인증서는 스크립트로 만든다.
 - 실제 개인정보와 실제 기관 연동은 쓰지 않는다. 모두 합성 데이터.
@@ -13,8 +14,10 @@
 - 실행 명령은 Windows 기준으로 cd부터 전부 적는다.
 
 ## 구조
-- relay/: Spring Boot 4.1.x, Java 21, Maven. 중계 서버.
-- (예정) provider-mock/, agent-mock/, web/, attack-lab/(Python)
+- relay/: Spring Boot 4.1.x, Java 21, Maven, JdbcClient. 중계 서버(8443, mTLS).
+- provider-mock/: 가상 기관(8444, PROVIDER_ID로 sec-a/pub-b 선택).
+- scripts/: gen-dev-certs.sh(개발 인증서), e2e-stage1.sh(1단계 확인)
+- (예정) agent-mock/, web/, attack-lab/(Python)
 - docker-compose.yml: PostgreSQL
 
 ## 명령 (Windows)

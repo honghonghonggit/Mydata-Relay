@@ -1,10 +1,25 @@
+server:
+  port: 8443
+  ssl:
+    bundle: relay
+    client-auth: want
 spring:
   datasource:
     url: ${RELAY_DB_URL:jdbc:postgresql://localhost:5432/relay}
     username: ${RELAY_DB_USER:relay}
     password: ${RELAY_DB_PASSWORD:relay}
-  jpa:
-    hibernate:
-      ddl-auto: validate
   flyway:
     enabled: true
+  ssl:
+    bundle:
+      pem:
+        relay:
+          keystore:
+            certificate: ${CERT_DIR:../certs}/relay.pem
+            private-key: ${CERT_DIR:../certs}/relay-key.pem
+          truststore:
+            certificate: ${CERT_DIR:../certs}/ca.pem
+relay:
+  # 1단계 임시: 기관과 공유하는 HMAC 비밀. 2단계에서 인증서 묶음 토큰으로 교체.
+  token-secret: ${PROVIDER_TOKEN_SECRET:dev-only-shared-secret}
+  token-ttl-seconds: 60
