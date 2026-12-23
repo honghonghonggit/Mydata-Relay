@@ -1,6 +1,7 @@
 package dev.mydatarelay.relay.service;
 
 import dev.mydatarelay.relay.audit.AuditService;
+import dev.mydatarelay.relay.config.Defenses;
 import dev.mydatarelay.relay.crypto.Keys;
 import dev.mydatarelay.relay.verify.RejectReason;
 import dev.mydatarelay.relay.verify.TransferRequestVerifier;
@@ -21,6 +22,7 @@ import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
@@ -45,15 +47,20 @@ public class TransferService {
     private final RestClient providerClient;
     private final AuditService audit;
     private final PublicKey providerKey;
-    private final TransferRequestVerifier verifier = new TransferRequestVerifier();
+    private final TransferRequestVerifier verifier;
+    private final Defenses defenses;
+    private final TransactionTemplate tx;
     private final JsonMapper json = JsonMapper.builder().build();
 
-    public TransferService(JdbcClient jdbc, TokenService tokens, RestClient providerClient, AuditService audit,
+    public TransferService(JdbcClient jdbc, TokenService tokens, RestClient providerClient, AuditService audit, Defenses defenses, TransactionTemplate tx,
                            @Value("${relay.cert-dir}") String certDir) {
         this.jdbc = jdbc;
         this.tokens = tokens;
         this.providerClient = providerClient;
         this.audit = audit;
+        this.defenses = defenses;
+        this.tx = tx;
+        this.verifier = new TransferRequestVerifier(defenses.disabled());
         // 개발 환경은 기관이 같은 인증서를 쓴다. 기관별 인증서는 기관 등록 시 저장하도록 확장한다.
         this.providerKey = Keys.certFromFile(Path.of(certDir, "provider.pem")).getPublicKey();
     }
@@ -111,30 +118,84 @@ public class TransferService {
         setStatus(id, "TRANSFERRING");
         try {
             String token = tokens.issue(id, cmd.providerId(), cmd.fields());
-            Map<?, ?> body = providerClient.post().uri(baseUrl + "/provider/v1/records")
-                    .header("Authorization", "Bearer " + token)
-                    .body(Map.of("requestId", id.toString(), "subjectPublicJwk", jwk, "fields", List.copyOf(cmd.fields())))
-                    .retrieve().body(Map.class);
+            Map<String, Object> req = Map.of("requestId", id.toString(), "subjectPublicJwk", jwk, "fields", List.copyOf(cmd.fields()));
+            Map<?, ?> body;
+            try {
+                body = callProvider(baseUrl, token, req);
+            } catch (org.springframework.web.client.ResourceAccessException e) {
+                // 연결 자체가 안 된 경우(기관이 요청을 받지 못함)에만 한 번 더 시도한다. 시간 초과는 기관이 처리했을 수 있어 재시도하지 않는다.
+                if (!(rootCause(e) instanceof java.net.ConnectException)) throw e;
+                body = callProvider(baseUrl, token, req);
+            }
             String manifest = body == null ? null : (String) body.get("manifest");
             String jwe = body == null ? null : (String) body.get("jwe");
+            Object plain = body == null ? null : body.get("plain"); // D9를 끈 평가용 응답에서만 있다
             // 기관이 서명한 항목 목록이 요청한 범위 안인지 확인한다. 암호문 내용은 relay가 볼 수 없다.
-            if (manifest == null || jwe == null || !manifestOk(manifest, id, cmd.fields())) {
+            if (manifest == null || (jwe == null && plain == null) || !manifestOk(manifest, id, cmd.fields())) {
                 setStatus(id, "FAILED");
                 log("TRANSFER_FAILED", subjectId, id, agentId, cmd, "PROVIDER_RESPONSE_INVALID");
                 return new Result(id, "FAILED", null, null);
             }
-            setStatus(id, "COMPLETED");
+            if (!completeIfNotRevoked(id, cmd.delegationId())) {
+                // 기관 호출 중에 철회됐다. 암호문은 버리고 대리인에게 주지 않는다.
+                log("TRANSFER_REVOKED", subjectId, id, agentId, cmd, "REVOKED_IN_FLIGHT");
+                return new Result(id, "REVOKED", RejectReason.DELEGATION_REVOKED, null);
+            }
             log("TRANSFER_COMPLETED", subjectId, id, agentId, cmd, null);
             // 암호문은 저장하지 않고 그대로 대리인에게 전달한다.
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("manifest", manifest);
-            out.put("jwe", jwe);
+            if (jwe != null) out.put("jwe", jwe);
+            if (plain != null) out.put("plain", plain);
             return new Result(id, "COMPLETED", null, out);
         } catch (RestClientException e) {
+            // 기관 장애: 연결 불가, 시간 초과, 오류 응답. 저장된 상태는 FAILED이고 대리인은 새 nonce로 다시 요구한다.
+            String why = failureKind(e);
             setStatus(id, "FAILED");
-            log("TRANSFER_FAILED", subjectId, id, agentId, cmd, "PROVIDER_UNREACHABLE_OR_REFUSED");
-            return new Result(id, "FAILED", null, null);
+            log("TRANSFER_FAILED", subjectId, id, agentId, cmd, why);
+            return new Result(id, "FAILED", null, Map.of("failure", why));
         }
+    }
+
+    private Map<?, ?> callProvider(String baseUrl, String token, Map<String, Object> req) {
+        return providerClient.post().uri(baseUrl + "/provider/v1/records")
+                .header("Authorization", "Bearer " + token).body(req).retrieve().body(Map.class);
+    }
+
+    private static Throwable rootCause(Throwable t) {
+        while (t.getCause() != null && t.getCause() != t) t = t.getCause();
+        return t;
+    }
+
+    private static String failureKind(RestClientException e) {
+        Throwable root = rootCause(e);
+        if (root instanceof java.net.http.HttpTimeoutException || root instanceof java.net.SocketTimeoutException)
+            return "PROVIDER_TIMEOUT";
+        if (e instanceof org.springframework.web.client.ResourceAccessException) return "PROVIDER_UNREACHABLE";
+        return "PROVIDER_REFUSED";
+    }
+
+    /**
+     * 완료 처리와 철회의 순서를 DB 행 잠금으로 정한다.
+     * 위임 행을 FOR SHARE로 잠근 채 철회 여부를 읽고 같은 트랜잭션에서 COMPLETED로 바꾼다.
+     * 철회(UPDATE)는 행의 배타 잠금이 필요하므로 이 트랜잭션이 끝날 때까지 기다린다.
+     * 그래서 철회 시각 이후에 COMPLETED가 되는 요구는 없다(completed_at < revoked_at 또는 REVOKED).
+     * 평가 전용 스위치 D6R(재확인 끄기), D6(철회 확인 전부 끄기)을 켜면 이 확인을 건너뛴다.
+     */
+    private boolean completeIfNotRevoked(UUID id, UUID delegationId) {
+        boolean skip = defenses.off("D6") || defenses.off("D6R");
+        return Boolean.TRUE.equals(tx.execute(st -> {
+            if (!skip) {
+                OffsetDateTime rev = jdbc.sql("SELECT revoked_at FROM delegation WHERE id=? FOR SHARE").param(delegationId)
+                        .query((rs, n) -> rs.getObject(1, OffsetDateTime.class)).list().get(0);
+                if (rev != null) {
+                    setStatus(id, "REVOKED");
+                    return false;
+                }
+            }
+            jdbc.sql("UPDATE transfer_request SET status='COMPLETED', completed_at=clock_timestamp() WHERE id=?").param(id).update();
+            return true;
+        }));
     }
 
     private Result reject(UUID id, UUID agentId, UUID subjectId, Command cmd, RejectReason reason) {
@@ -203,7 +264,9 @@ public class TransferService {
     private boolean insert(UUID id, UUID agentId, Command c, String status, RejectReason reason) {
         try {
             jdbc.sql("INSERT INTO transfer_request (id, delegation_id, agent_id, nonce, idempotency_key, fields, status, reject_reason) VALUES (?,?,?,?,?,?,?,?)")
-                    .params(id, c.delegationId(), agentId, c.nonce(), c.idempotencyKey(),
+                    .params(id, c.delegationId(), agentId,
+                            // D1을 끄면 DB의 nonce UNIQUE도 피하도록 값을 매번 다르게 저장한다(평가 전용).
+                            defenses.off("D1") ? c.nonce() + "#" + UUID.randomUUID() : c.nonce(), c.idempotencyKey(),
                             String.join(",", c.fields().stream().sorted().toList()), status, reason == null ? null : reason.name())
                     .update();
             return true;

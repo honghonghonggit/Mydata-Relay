@@ -22,7 +22,7 @@ const agent = (...args) => {
     return JSON.parse(e.stdout); // 종료 코드가 0이 아니어도(거절) 출력은 JSON이다
   }
 };
-const curlJson = (args) => JSON.parse(sh(`curl -s --cacert certs/ca.pem ${args}`));
+const curlJson = (args) => JSON.parse(sh(`curl -s --cacert certs/ca.pem --cert certs/admin.pem --key certs/admin-key.pem ${args}`));
 function check(name, cond, extra = "") {
   console.log(`${cond ? "PASS" : "FAIL"}  ${name}${extra ? "  " + extra : ""}`);
   if (!cond) failed++;

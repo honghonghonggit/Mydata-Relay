@@ -17,5 +17,8 @@ provider:
   id: ${PROVIDER_ID:sec-a}
   cert-dir: ${CERT_DIR:../certs}
   fields:
-    sec-a: balance,holdings,trades
-    pub-b: income,insurance
+    sec-a: balance,holdings,trades,profile
+    pub-b: income,insurance,profile
+  eval:
+    # 평가 전용: 끌 방어 이름(D2, D3, D7, D9)을 쉼표로. 기본은 빈 값.
+    disabled-defenses: ${PROVIDER_DISABLED_DEFENSES:}

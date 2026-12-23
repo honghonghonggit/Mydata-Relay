@@ -13,6 +13,7 @@ import java.util.regex.Pattern;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -25,10 +26,12 @@ public class RegistryService {
     private static final Pattern FIELD = Pattern.compile("^[a-z][a-z_]{0,31}$");
     private final JdbcClient jdbc;
     private final AuditService audit;
+    private final TransactionTemplate tx;
     private final JsonMapper json = JsonMapper.builder().build();
 
-    public RegistryService(JdbcClient jdbc, AuditService audit) {
+    public RegistryService(JdbcClient jdbc, AuditService audit, TransactionTemplate tx) {
         this.jdbc = jdbc;
+        this.tx = tx;
         this.audit = audit;
     }
 
@@ -106,10 +109,21 @@ public class RegistryService {
         return id;
     }
 
-    /** 철회는 한 번의 UPDATE. 이미 철회됐거나 다른 주체의 위임이면 false. */
+    /**
+     * 철회: 행 잠금(FOR UPDATE)을 먼저 잡고 그 안에서 revoked_at을 기록한다.
+     * 요구 쪽은 완료 직전에 같은 행을 FOR SHARE로 잡고 철회 여부를 읽는다(TransferService.completeIfNotRevoked).
+     * 두 잠금은 서로 기다리므로 "철회 전에 완료" 또는 "철회 후라서 REVOKED" 둘 중 하나로 순서가 정해진다.
+     * 잠금을 먼저 잡는 이유: 한 문장 UPDATE는 SET 식(clock_timestamp)을 잠금을 기다리기 전에 계산해서
+     * 기록된 시각이 실제 순서보다 앞설 수 있다. 이미 철회됐거나 다른 주체의 위임이면 false.
+     */
     public boolean revoke(UUID delegationId, UUID subjectId) {
-        boolean done = jdbc.sql("UPDATE delegation SET revoked_at = now() WHERE id = ? AND subject_id = ? AND revoked_at IS NULL")
-                .params(delegationId, subjectId).update() == 1;
+        boolean done = Boolean.TRUE.equals(tx.execute(st -> {
+            boolean found = !jdbc.sql("SELECT 1 FROM delegation WHERE id = ? AND subject_id = ? AND revoked_at IS NULL FOR UPDATE")
+                    .params(delegationId, subjectId).query().listOfRows().isEmpty();
+            if (!found) return false;
+            jdbc.sql("UPDATE delegation SET revoked_at = clock_timestamp() WHERE id = ?").param(delegationId).update();
+            return true;
+        }));
         if (done) audit.append("DELEGATION_REVOKED", subjectId, Map.of("delegationId", delegationId.toString()));
         return done;
     }

@@ -33,9 +33,14 @@ public class TokenService {
     }
 
     public String issue(UUID requestId, String providerId, Collection<String> fields) {
+        return issue(requestId, providerId, fields, true);
+    }
+
+    /** persist=false는 평가용 "유출된 토큰" 훅이 쓴다(전송요구 행이 없어 issued_token에 기록하지 않음). */
+    public String issue(UUID requestId, String providerId, Collection<String> fields, boolean persist) {
         UUID jti = UUID.randomUUID();
         OffsetDateTime exp = OffsetDateTime.now().plusSeconds(ttl);
-        jdbc.sql("INSERT INTO issued_token (jti, transfer_request_id, provider_id, expires_at) VALUES (?,?,?,?)")
+        if (persist) jdbc.sql("INSERT INTO issued_token (jti, transfer_request_id, provider_id, expires_at) VALUES (?,?,?,?)")
                 .params(jti, requestId, providerId, exp).update();
         // 항목 이름은 위임 생성 때 ^[a-z][a-z_]*$ 로 검증된 값이라 JSON 문자열에 그대로 넣어도 안전하다.
         var f = String.join(",", fields.stream().sorted().map(s -> "\"" + s + "\"").toList());

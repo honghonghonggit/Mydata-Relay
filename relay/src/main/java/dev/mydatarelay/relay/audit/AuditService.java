@@ -1,5 +1,6 @@
 package dev.mydatarelay.relay.audit;
 
+import dev.mydatarelay.relay.config.Defenses;
 import dev.mydatarelay.relay.crypto.Keys;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -45,15 +46,17 @@ public class AuditService {
     }
 
     private final JdbcClient jdbc;
+    private final Defenses defenses;
     private final byte[] hmacKey;
     private final Path anchorFile;
     private final PrivateKey signingKey;
     private final PublicKey verifyKey;
     private final JsonMapper json = JsonMapper.builder().build();
 
-    public AuditService(JdbcClient jdbc, @Value("${relay.audit-hmac-key}") String hmacKey,
+    public AuditService(JdbcClient jdbc, Defenses defenses, @Value("${relay.audit-hmac-key}") String hmacKey,
                         @Value("${relay.anchor-dir}") String anchorDir, @Value("${relay.cert-dir}") String certDir) {
         this.jdbc = jdbc;
+        this.defenses = defenses;
         this.hmacKey = hmacKey.getBytes(StandardCharsets.UTF_8);
         this.anchorFile = Path.of(anchorDir, "anchors.jsonl");
         this.signingKey = Keys.privateKeyFromFile(Path.of(certDir, "relay-key.pem"));
@@ -75,6 +78,7 @@ public class AuditService {
     /** 기록 추가. 어드바이저리 락으로 한 번에 하나씩만 이어 붙여 해시 연결이 갈라지지 않게 한다. */
     @Transactional
     public void append(String type, UUID subjectId, Map<String, Object> detail) {
+        if (defenses.off("AUDIT")) return; // 평가 전용(부하 측정에서 감사 로그 비용을 분리). 운영에서는 설정하지 않는다.
         jdbc.sql("SELECT pg_advisory_xact_lock(?)").param(LOCK_KEY).query().singleRow();
         Row last = jdbc.sql("SELECT seq, event_type, subject_ref, detail, prev_hash, hash, created_at FROM audit_event ORDER BY seq DESC LIMIT 1")
                 .query((rs, n) -> row(rs)).optional().orElse(null);
@@ -131,7 +135,12 @@ public class AuditService {
         String prev = GENESIS;
         long expectSeq = 1;
         java.util.Map<Long, String> hashBySeq = new java.util.HashMap<>();
+        boolean chain = !defenses.off("D10A"); // 평가 전용 스위치: 끄면 해시 연결을 보지 않는다
         for (Row r : rows) {
+            if (!chain) {
+                hashBySeq.put(r.seq(), r.hash());
+                continue;
+            }
             if (r.seq() != expectSeq) problems.add("순번이 이어지지 않음: 기대 " + expectSeq + ", 실제 " + r.seq());
             expectSeq = r.seq() + 1;
             if (!r.prevHash().equals(prev)) problems.add("seq " + r.seq() + ": 앞 기록과 연결이 끊김");
@@ -142,7 +151,7 @@ public class AuditService {
         }
         int anchors = 0;
         long max = rows.isEmpty() ? 0 : rows.get(rows.size() - 1).seq();
-        if (Files.exists(anchorFile)) {
+        if (!defenses.off("D10B") && Files.exists(anchorFile)) {
             try {
                 for (String line : Files.readAllLines(anchorFile)) {
                     if (line.isBlank()) continue;

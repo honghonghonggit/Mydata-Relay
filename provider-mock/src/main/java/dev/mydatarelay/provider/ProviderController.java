@@ -35,6 +35,7 @@ public class ProviderController {
     public record RecordsRequest(String requestId, String subjectPublicJwk, List<String> fields) {
     }
 
+    private final Set<String> disabled;
     private final TokenVerifier tokens;
     private final String providerId;
     private final Set<String> ownFields;
@@ -43,9 +44,12 @@ public class ProviderController {
 
     public ProviderController(@Value("${provider.id}") String providerId,
                               @Value("${provider.cert-dir}") String certDir,
-                              @Value("${provider.fields.${provider.id}}") String fields) {
+                              @Value("${provider.fields.${provider.id}}") String fields,
+                              @Value("${provider.eval.disabled-defenses:}") String disabledCsv) {
         this.providerId = providerId;
-        this.tokens = new TokenVerifier(Keys.certFromFile(Path.of(certDir, "relay.pem")).getPublicKey(), providerId);
+        this.disabled = java.util.Arrays.stream(disabledCsv.split(",")).map(String::trim).filter(x -> !x.isEmpty())
+                .collect(java.util.stream.Collectors.toUnmodifiableSet());
+        this.tokens = new TokenVerifier(Keys.certFromFile(Path.of(certDir, "relay.pem")).getPublicKey(), providerId, disabled);
         this.ownFields = Set.of(fields.split(","));
         this.signingKey = Keys.privateKeyFromFile(Path.of(certDir, "provider-key.pem"));
     }
@@ -82,9 +86,13 @@ public class ProviderController {
         plain.put("requestId", body.requestId());
         plain.put("provider", providerId);
         plain.put("records", out);
-        JWEObject jwe = new JWEObject(new JWEHeader.Builder(JWEAlgorithm.RSA_OAEP_256, EncryptionMethod.A256GCM).build(),
-                new Payload(json.writeValueAsString(plain)));
-        jwe.encrypt(new RSAEncrypter(RSAKey.parse(body.subjectPublicJwk()).toRSAPublicKey()));
+        boolean encrypt = !disabled.contains("D9"); // 평가 전용: 끄면 평문으로 응답
+        JWEObject jwe = null;
+        if (encrypt) {
+            jwe = new JWEObject(new JWEHeader.Builder(JWEAlgorithm.RSA_OAEP_256, EncryptionMethod.A256GCM).build(),
+                    new Payload(json.writeValueAsString(plain)));
+            jwe.encrypt(new RSAEncrypter(RSAKey.parse(body.subjectPublicJwk()).toRSAPublicKey()));
+        }
 
         // 항목 목록은 서명해서 돌려준다. relay가 암호문을 열지 않고도 범위를 확인할 수 있다.
         Map<String, Object> m = new LinkedHashMap<>();
@@ -93,7 +101,8 @@ public class ProviderController {
         m.put("fields", body.fields().stream().sorted().toList());
         String mb = Keys.b64u(json.writeValueAsString(m).getBytes(StandardCharsets.UTF_8));
         String manifest = mb + "." + Keys.b64u(Keys.sign(signingKey, mb.getBytes(StandardCharsets.US_ASCII)));
-        return ResponseEntity.ok(Map.of("manifest", manifest, "jwe", jwe.serialize()));
+        return encrypt ? ResponseEntity.ok(Map.of("manifest", manifest, "jwe", jwe.serialize()))
+                : ResponseEntity.ok(Map.of("manifest", manifest, "plain", plain));
     }
 
     /** 합성 데이터. 요구마다 값이 달라지며 실제 정보가 아니다. */

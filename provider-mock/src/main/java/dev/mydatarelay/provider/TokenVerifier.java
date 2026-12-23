@@ -25,12 +25,19 @@ public class TokenVerifier {
         }
     }
 
+    private final java.util.Set<String> disabled;
     private final PublicKey relayKey;
     private final String providerId;
     private final JsonMapper mapper = JsonMapper.builder().build();
     private final ConcurrentHashMap<String, Long> used = new ConcurrentHashMap<>();
 
     public TokenVerifier(PublicKey relayKey, String providerId) {
+        this(relayKey, providerId, java.util.Set.of());
+    }
+
+    /** disabled: 평가 전용으로 끈 방어(D2 인증서 묶음, D3 1회용, D7 대상 기관). 기본은 빈 집합. */
+    public TokenVerifier(PublicKey relayKey, String providerId, java.util.Set<String> disabled) {
+        this.disabled = disabled;
         this.relayKey = relayKey;
         this.providerId = providerId;
     }
@@ -52,15 +59,15 @@ public class TokenVerifier {
         } catch (Exception e) {
             throw new Invalid("malformed");
         }
-        if (!providerId.equals(c.path("aud").asString())) throw new Invalid("wrong audience");
+        if (!disabled.contains("D7") && !providerId.equals(c.path("aud").asString())) throw new Invalid("wrong audience");
         long exp = c.path("exp").asLong();
         if (exp <= now.getEpochSecond()) throw new Invalid("expired");
         String bound = c.path("cnf").path("x5t#S256").asString();
-        if (bound.isEmpty() || presentedThumbprint == null || !bound.equals(presentedThumbprint))
+        if (!disabled.contains("D2") && (bound.isEmpty() || presentedThumbprint == null || !bound.equals(presentedThumbprint)))
             throw new Invalid("token is bound to another certificate");
         String jti = c.path("jti").asString();
         used.values().removeIf(e -> e <= now.getEpochSecond());
-        if (used.putIfAbsent(jti, exp) != null) throw new Invalid("already used");
+        if (!disabled.contains("D3") && used.putIfAbsent(jti, exp) != null) throw new Invalid("already used");
         Set<String> fields = new HashSet<>();
         c.path("fields").forEach(f -> fields.add(f.asString()));
         return new Claims(jti, fields, c.path("rid").asString());

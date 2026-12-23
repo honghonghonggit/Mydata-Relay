@@ -2,24 +2,52 @@
 <html lang="ko">
   <head>
     <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Mydata-Relay 정보주체 화면</title>
+    <style>
+      body { font-family: system-ui, "Malgun Gothic", sans-serif; max-width: 960px; margin: 24px auto; padding: 0 16px; color: #111; }
+      h1 { font-size: 1.4rem; } h2 { font-size: 1.1rem; margin-top: 28px; border-bottom: 1px solid #ccc; padding-bottom: 4px; }
+      table { border-collapse: collapse; width: 100%; font-size: 0.9rem; } th, td { border: 1px solid #ccc; padding: 4px 8px; text-align: left; }
+      pre { background: #f5f5f5; padding: 8px; overflow-x: auto; } code { background: #f0f0f0; padding: 0 3px; }
+      button { margin: 2px 4px 2px 0; } .muted { color: #555; font-size: 0.9rem; } .bad { color: #a00; } .good { color: #060; }
+      textarea { width: 100%; box-sizing: border-box; }
+    </style>
   </head>
   <body>
-    <h1>정보주체 화면 (개발용, 합성 데이터)</h1>
-    <section>
-      <h2>1. 키 만들기</h2>
-      <p>키 쌍을 이 브라우저에서 만들고 공개키만 relay에 등록합니다. 개인키는 이 브라우저(IndexedDB)를 떠나지 않습니다.</p>
-      <label>이름 <input id="name" value="합성 사용자" /></label>
-      <button id="create">정보주체 생성 + 키 등록</button>
-      <p>정보주체 id: <code id="subject-id">(없음)</code></p>
-    </section>
-    <section>
-      <h2>2. 받은 정보 열기</h2>
-      <p>대리인이 전달한 암호문(JWE)을 붙여 넣으면 이 브라우저의 개인키로만 열립니다.</p>
-      <textarea id="jwe" rows="6" cols="80"></textarea><br />
-      <button id="decrypt">복호화</button>
-      <pre id="result"></pre>
-    </section>
+    <h1>Mydata-Relay 정보주체 화면 (교육용, 합성 데이터)</h1>
+    <p class="muted">실제 개인정보와 실제 기관을 쓰지 않습니다. 코스콤 및 실제 마이데이터 시스템과 무관합니다. 로그인은 가짜(정보주체 id만 사용)입니다.</p>
+
+    <h2>1. 정보주체와 키</h2>
+    <p class="muted">키 쌍을 이 브라우저에서 만들고 공개키만 relay에 등록합니다. 개인키는 꺼낼 수 없는 형태로 이 브라우저(IndexedDB)에만 있습니다.</p>
+    <label>이름 <input id="name" value="합성 사용자" /></label>
+    <button id="create">정보주체 생성 + 키 등록</button>
+    <p>정보주체 id: <code id="subject-id">(없음)</code></p>
+
+    <h2>2. 위임 만들기</h2>
+    <p class="muted">대리인에게 어떤 기관의 어떤 항목을 어떤 목적으로 언제까지 가져와도 되는지 정합니다. 대리인은 agent-mock이 등록한 것이 보입니다.</p>
+    <label>대리인 <select id="agent"></select></label>
+    <label>기관 <select id="provider"></select></label>
+    <label>유효(시간) <input id="hours" type="number" value="24" min="1" style="width: 5em" /></label><br />
+    <label>목적 <input id="purpose" value="자산 조회" /></label>
+    <fieldset id="fields"><legend>항목</legend></fieldset>
+    <button id="delegate">위임 생성</button> <button id="reload">목록 새로고침</button>
+    <p id="msg" class="muted"></p>
+
+    <h2>3. 내 위임 (철회는 한 번)</h2>
+    <table id="delegations"><thead><tr><th>대리인</th><th>기관</th><th>항목</th><th>목적</th><th>만료</th><th>상태</th><th></th></tr></thead><tbody></tbody></table>
+
+    <h2>4. 전송 내역 (내용은 없고 상태만)</h2>
+    <table id="transfers"><thead><tr><th>시각</th><th>기관</th><th>항목</th><th>상태</th><th>사유</th></tr></thead><tbody></tbody></table>
+
+    <h2>5. 받은 정보 열기</h2>
+    <p class="muted">대리인이 받은 응답(JSON 전체 또는 payload.jwe 문자열)을 붙여 넣으면 이 브라우저의 개인키로만 열립니다.</p>
+    <textarea id="jwe" rows="6"></textarea><br />
+    <button id="decrypt">복호화</button>
+    <pre id="result"></pre>
+
+    <h2>6. 공격 시연 결과 (attack-lab)</h2>
+    <p class="muted">같은 공격을 스크래핑(A), 단순 토큰 API(B), 이 시스템(C)에 똑같이 넣은 결과입니다. 값은 공격 성공률(%)이며 낮을수록 방어가 잘 된 것입니다. 데이터: <code>web/public/results.csv</code></p>
+    <div id="attacks">결과 파일이 없습니다. <code>python attack-lab/run.py</code> 후 <code>python scripts/publish-results.py</code></div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

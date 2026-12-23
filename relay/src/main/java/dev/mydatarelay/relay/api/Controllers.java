@@ -106,7 +106,7 @@ public class Controllers {
                 b.fields() == null ? Set.of() : b.fields(), b.nonce(), b.idempotencyKey()));
         HttpStatus s = switch (r.status()) {
             case "COMPLETED" -> HttpStatus.CREATED;
-            case "REJECTED" -> HttpStatus.FORBIDDEN;
+            case "REJECTED", "REVOKED" -> HttpStatus.FORBIDDEN;
             default -> HttpStatus.BAD_GATEWAY;
         };
         return ResponseEntity.status(s).body(r);

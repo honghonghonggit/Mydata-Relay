@@ -13,3 +13,5 @@ results/*.csv
 relay/anchors/
 anchors/
 web/dist/
+.lab-work/
+results-quick/

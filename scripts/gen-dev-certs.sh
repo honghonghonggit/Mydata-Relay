@@ -15,5 +15,6 @@ make() { # name, CN
 make relay relay
 make provider provider
 make agent agent-mock
+make admin admin
 rm -f ca.srl
-echo "certs/ 생성 완료: ca, relay, provider, agent"
+echo "certs/ 생성 완료: ca, relay, provider, agent, admin"

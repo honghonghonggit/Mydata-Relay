@@ -22,8 +22,15 @@ spring:
 relay:
   cert-dir: ${CERT_DIR:../certs}
   token-ttl-seconds: 60
+  provider:
+    connect-timeout-ms: ${RELAY_PROVIDER_CONNECT_TIMEOUT_MS:2000}
+    read-timeout-ms: ${RELAY_PROVIDER_READ_TIMEOUT_MS:5000}
   # 감사 로그의 주체 식별자는 이 키로 HMAC한 값만 남긴다. 운영에서는 반드시 교체.
   audit-hmac-key: ${AUDIT_HMAC_KEY:dev-only-audit-hmac-key}
   # 앵커(마지막 해시의 서명)는 DB 밖의 이 폴더에 파일로 쌓는다.
   anchor-dir: ${ANCHOR_DIR:./anchors}
-  anchor-interval-seconds: 60
+  anchor-interval-seconds: ${ANCHOR_INTERVAL:60}
+  eval:
+    # 평가 전용. 운영에서는 설정하지 않는다.
+    disabled-defenses: ${RELAY_DISABLED_DEFENSES:}
+    enabled: ${RELAY_EVAL_HOOKS:false}
