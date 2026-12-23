@@ -10,18 +10,37 @@
 import argparse
 import csv
 import sys
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import psycopg  # noqa: E402
 
 from lab.common import CA, ROOT, race  # noqa: E402
-from lab.stack import Stack, port_free  # noqa: E402
-from lab.systems import CSystem  # noqa: E402
-import os  # noqa: E402
+from lab.stack import Stack, preflight  # noqa: E402
 
-DB_URL = os.environ.get("RELAY_DB_URL_PY", "postgresql://relay:relay@localhost:5432/relay")
 CONFIGS = {"full": "", "no-recheck": "D6R", "no-revocation-check": "D6"}
+
+
+def run_config(name, off, slot, trials):
+    viol_total = viol_trials = client_ok = completed = blocked = inflight_total = 0
+    with Stack(f"conc-{name}", relay_off=off, slot=slot) as st, psycopg.connect(st.db_url, autocommit=True) as db:
+        c = st.system(CA())
+        for _ in range(trials):
+            ident, aid, subj, d = c.setup()
+            ok, inflight, _ = race(lambda: c.delivered(c.request(ident, d, ["balance"])),
+                                   lambda: c.api("DELETE", f"/api/delegations/{d}?subjectId={subj}"))
+            v, comp, blk = db.execute(
+                "SELECT count(*) FILTER (WHERE t.status='COMPLETED' AND t.completed_at > d.revoked_at), "
+                "count(*) FILTER (WHERE t.status='COMPLETED'), count(*) FILTER (WHERE t.status='REVOKED') "
+                "FROM transfer_request t JOIN delegation d ON d.id=t.delegation_id WHERE d.id=%s", (d,)).fetchone()
+            viol_total += v
+            viol_trials += v > 0
+            completed += comp
+            blocked += blk
+            client_ok += ok
+            inflight_total += inflight
+    return [name, trials, completed, blocked, viol_total, viol_trials, client_ok, inflight_total]
 
 
 def main():
@@ -31,40 +50,12 @@ def main():
     a = ap.parse_args()
     out = ROOT / (a.out or ("results-quick" if a.quick else "results"))
     out.mkdir(exist_ok=True)
-    for p in (8443, 8444, 8445):
-        if not port_free(p):
-            sys.exit(f"포트 {p}가 사용 중입니다.")
-    trials = 20 if a.quick else 60
-    ca = CA()
-    rows = []
-    for name, off in CONFIGS.items():
-        print(f"== {name}", flush=True)
-        st = Stack(f"conc-{name}", ROOT / ".lab-work", relay_off=off)
-        st.start()
-        try:
-            st.reset(DB_URL)
-            c = CSystem(name, ca, st.dir / "anchors.jsonl", DB_URL)
-            db = psycopg.connect(DB_URL, autocommit=True)
-            viol_total = viol_trials = client_ok = completed = blocked = inflight_total = 0
-            for k in range(trials):
-                ident, aid, subj, d = c.setup()
-                ok, inflight, _ = race(lambda: c.delivered(c.request(ident, d, ["balance"])),
-                                       lambda: c.api("DELETE", f"/api/delegations/{d}?subjectId={subj}"))
-                v, comp, blk = db.execute(
-                    "SELECT count(*) FILTER (WHERE t.status='COMPLETED' AND t.completed_at > d.revoked_at), "
-                    "count(*) FILTER (WHERE t.status='COMPLETED'), count(*) FILTER (WHERE t.status='REVOKED') "
-                    "FROM transfer_request t JOIN delegation d ON d.id=t.delegation_id WHERE d.id=%s", (d,)).fetchone()
-                viol_total += v
-                viol_trials += 1 if v else 0
-                completed += comp
-                blocked += blk
-                client_ok += 1 if ok else 0
-                inflight_total += inflight
-            rows.append([name, trials, completed, blocked, viol_total, viol_trials, client_ok, inflight_total])
-            print(f"  trials={trials} completed={completed} revoked_in_flight={blocked} violations={viol_total} "
-                  f"(trials {viol_trials}) client_post_ack_delivered_trials={client_ok} inflight_client={inflight_total}", flush=True)
-        finally:
-            st.stop()
+    preflight(range(len(CONFIGS)))
+    trials = 10 if a.quick else 60
+    with ProcessPoolExecutor(len(CONFIGS)) as pool:   # 설정 3개를 서로 다른 슬롯(포트, DB)에서 동시에
+        rows = [f.result() for f in [pool.submit(run_config, n, off, i, trials) for i, (n, off) in enumerate(CONFIGS.items())]]
+    for r in rows:
+        print(" ", r, flush=True)
     hdr = ["config", "trials", "completed_requests", "revoked_in_flight", "server_violations", "trials_with_violation",
            "client_post_ack_delivered_trials", "client_inflight_completed"]
     with open(out / "concurrency.csv", "w", newline="", encoding="utf-8") as f:

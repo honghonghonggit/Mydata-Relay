@@ -14,24 +14,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import psycopg  # noqa: E402
 
 from lab.common import CA, ROOT  # noqa: E402
-from lab.stack import Stack, port_free, wait_port  # noqa: E402
-from lab.systems import CSystem  # noqa: E402
-
-DB_URL = os.environ.get("RELAY_DB_URL_PY", "postgresql://relay:relay@localhost:5432/relay")
+from lab.stack import Stack, preflight  # noqa: E402
 
 
 def main():
     out = ROOT / "results"
     out.mkdir(exist_ok=True)
-    for p in (8443, 8444, 8445):
-        if not port_free(p):
-            sys.exit(f"포트 {p}가 사용 중입니다.")
+    preflight([3])
     rows = []
-    st = Stack("faults", ROOT / ".lab-work", relay_env={"RELAY_PROVIDER_READ_TIMEOUT_MS": "3000"})
+    st = Stack("faults", slot=3, relay_env={"RELAY_PROVIDER_READ_TIMEOUT_MS": "3000"})
     st.start()
     try:
-        st.reset(DB_URL)
-        c = CSystem("faults", CA(), st.dir / "anchors.jsonl", DB_URL)
+        c = st.system(CA())
         ident, aid, subj, d = c.setup()
 
         def attempt(label, expect_status, expect_failure=None, max_ms=None):
@@ -48,7 +42,7 @@ def main():
         st.kill("sec-a")
         attempt("기관 프로세스 종료 → 연결 거부", "FAILED", "PROVIDER_UNREACHABLE", 4000)
         st.start_provider("sec-a")
-        wait_port(8444)
+        st.wait("sec-a", st.prov["sec-a"])
         time.sleep(1.5)
         attempt("기관 재시작 후 새 요구 정상", "COMPLETED")
         pid = st.procs["sec-a"].pid
@@ -67,7 +61,7 @@ def main():
         print(f"  {'PASS' if ok else 'FAIL'}  기관 장애 중 거절 판정 유지", flush=True)
         # 감사 로그에 장애가 남았는지, 사슬이 멀쩡한지
         s, v = c.api("GET", "/admin/audit/verify")
-        n_failed = psycopg.connect(DB_URL).execute("SELECT count(*) FROM audit_event WHERE event_type='TRANSFER_FAILED'").fetchone()[0]
+        n_failed = psycopg.connect(st.db_url).execute("SELECT count(*) FROM audit_event WHERE event_type='TRANSFER_FAILED'").fetchone()[0]
         ok = v["ok"] and n_failed >= 2
         rows.append(["감사 로그에 장애 기록, 사슬 정상", "ok", "", f"failed_events={n_failed} ok={v['ok']}", "", 0, "PASS" if ok else "FAIL"])
         print(f"  {'PASS' if ok else 'FAIL'}  감사 로그 TRANSFER_FAILED={n_failed}, 검증 ok={v['ok']} {v['problems'][:3]}", flush=True)

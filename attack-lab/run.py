@@ -2,34 +2,33 @@
 
   cd C:\\포트폴리오\\Mydata-Relay
   python -m pip install -r attack-lab/requirements.txt
-  python attack-lab/run.py            # 전체(수 분~수십 분)
+  python attack-lab/run.py            # 전체(4코어에서 5분 안팎)
   python attack-lab/run.py --quick    # 시도 수를 줄인 점검용(결과 파일은 results-quick/)
 
 전제: certs/ 생성됨(scripts/gen-dev-certs.sh), PostgreSQL 실행 중, relay와 provider-mock jar 빌드됨
 (mvn -f relay/pom.xml package -DskipTests, mvn -f provider-mock/pom.xml package -DskipTests).
-8443, 8444, 8445, 8450~8453 포트가 비어 있어야 한다. 이 스크립트가 서버를 직접 띄우고 끈다.
+대상을 3개씩 동시에 돌린다. 포트 18443~18465와 8450~8453, DB relay_lab_0~2를 따로 쓰므로
+개발용 서버와 DB(relay)는 건드리지 않는다.
 """
 import argparse
 import csv
 import datetime
 import json
-import os
+import multiprocessing
 import platform
-import random
-import socket
 import subprocess
 import sys
 import time
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from lab import baselines  # noqa: E402
-from lab.common import CA, CERTS, ROOT, plain_ctx, http_call, wilson  # noqa: E402
+from lab.common import CA, ROOT, wilson  # noqa: E402
 from lab.expected import EXPECTED, ORDER  # noqa: E402
-from lab.systems import ASystem, BSystem, CSystem, ATTACKS  # noqa: E402
+from lab.stack import Stack, port_free, preflight  # noqa: E402
+from lab.systems import ASystem, BSystem, ATTACKS  # noqa: E402
 
-SEED = 20261228
-DB_URL = os.environ.get("RELAY_DB_URL_PY", "postgresql://relay:relay@localhost:5432/relay")
 RELAY_SIDE = {"D1", "D4", "D5", "D6", "D8", "D10A", "D10B"}
 PROVIDER_SIDE = {"D2", "D3", "D7", "D9"}
 VARIANTS = ["C"] + [f"C-D{x}" for x in ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10A", "10B"]]
@@ -37,73 +36,33 @@ TRIALS = {"T8": 10, "T10": 30}
 DEFAULT_TRIALS = 30
 
 
-def port_free(p):
-    with socket.socket() as s:
-        return s.connect_ex(("127.0.0.1", p)) != 0
+def switches(variant):
+    """'C-D3' → (relay 쪽에서 끌 방어, 기관 쪽에서 끌 방어)"""
+    d = "D" + variant.split("-D")[1] if "-D" in variant else ""
+    return (d if d in RELAY_SIDE else "", d if d in PROVIDER_SIDE else "")
 
 
-def wait_port(p, timeout=60):
-    t = time.time()
-    while time.time() - t < timeout:
-        if not port_free(p):
-            return True
-        time.sleep(0.3)
-    return False
+def run_target(target, quick, slots):
+    """대상 하나를 끝까지 돌린다(별도 프로세스). 빈 슬롯을 받아 쓰고 돌려준다."""
+    rows = []
+    if target in ("A", "B"):
+        app, cls, base = (baselines.Portal, ASystem, 8450) if target == "A" else (baselines.TokenApi, BSystem, 8452)
+        servers = [baselines.serve(app(p), base + i) for i, p in enumerate(("sec-a", "pub-b"))]
+        run_system(cls((base, base + 1)), quick, rows)
+        for s in servers:
+            s.shutdown()
+        return rows
+    slot = slots.get()
+    try:
+        relay_off, prov_off = switches(target)
+        with Stack(target, relay_off, prov_off, slot) as st:
+            run_system(st.system(CA()), quick, rows)
+    finally:
+        slots.put(slot)
+    return rows
 
 
-class CStack:
-    """relay 1개 + 기관 2개(sec-a, pub-b)를 방어 스위치와 함께 띄운다."""
-
-    def __init__(self, variant, work):
-        self.variant = variant
-        d = variant.split("-D")[1] if "-D" in variant else None
-        self.relay_off = f"D{d}" if d and f"D{d}" in RELAY_SIDE else ""
-        self.prov_off = f"D{d}" if d and f"D{d}" in PROVIDER_SIDE else ""
-        self.anchor_dir = Path(work) / f"anchors-{variant}"
-        self.anchor_dir.mkdir(parents=True, exist_ok=True)
-        self.procs, self.logs = [], []
-
-    def start(self):
-        env = {**os.environ, "CERT_DIR": str(CERTS)}
-        specs = [
-            (ROOT / "relay", "relay/target/relay-0.1.0-SNAPSHOT.jar",
-             {"RELAY_DISABLED_DEFENSES": self.relay_off, "RELAY_EVAL_HOOKS": "true",
-              "ANCHOR_DIR": str(self.anchor_dir), "ANCHOR_INTERVAL": "3600"}, 8443),
-            (ROOT / "provider-mock", "provider-mock/target/provider-mock-0.1.0-SNAPSHOT.jar",
-             {"PROVIDER_ID": "sec-a", "PROVIDER_PORT": "8444", "PROVIDER_DISABLED_DEFENSES": self.prov_off}, 8444),
-            (ROOT / "provider-mock", "provider-mock/target/provider-mock-0.1.0-SNAPSHOT.jar",
-             {"PROVIDER_ID": "pub-b", "PROVIDER_PORT": "8445", "PROVIDER_DISABLED_DEFENSES": self.prov_off}, 8445),
-        ]
-        for cwd, jar, extra, port in specs:
-            log = open(self.anchor_dir / f"{Path(jar).stem}-{port}.log", "w")
-            self.logs.append(log)
-            self.procs.append(subprocess.Popen(["java", "-jar", str(ROOT / jar)], cwd=cwd, env={**env, **extra},
-                                               stdout=log, stderr=subprocess.STDOUT))
-        for *_, port in specs:
-            if not wait_port(port):
-                raise RuntimeError(f"포트 {port}가 열리지 않음. 로그: {self.anchor_dir}")
-        time.sleep(1.5)
-
-    def stop(self):
-        for p in self.procs:
-            p.terminate()
-        for p in self.procs:
-            try:
-                p.wait(timeout=20)
-            except subprocess.TimeoutExpired:
-                p.kill()
-        for lg in self.logs:
-            lg.close()
-
-
-def reset_db():
-    import psycopg
-    with psycopg.connect(DB_URL, autocommit=True) as c:
-        c.execute("TRUNCATE audit_anchor, audit_event, issued_token, transfer_request, delegation_item, delegation, "
-                  "agent_agreement, agent, subject_key, subject CASCADE")
-
-
-def run_system(system, quick, rows, out):
+def run_system(system, quick, rows):
     t0 = time.time()
     for aid in ATTACKS:
         n = TRIALS.get(aid, DEFAULT_TRIALS)
@@ -149,7 +108,7 @@ def write_outputs(rows, out, meta):
     by = {(r[0], r[1]): r for r in rows}
     systems = list(dict.fromkeys(r[0] for r in rows))
     lines = ["# 결과 요약 (자동 생성, 손으로 고치지 않는다)", "",
-             f"실행 시각 {meta['finished_at']}, 시드 {meta['seed']}. 값은 공격 성공률(%), T10은 탐지 실패율(%).",
+             f"실행 시각 {meta['finished_at']}. 값은 공격 성공률(%), T10은 탐지 실패율(%).",
              "굵게 표시한 칸은 EVALUATION.md 4절의 예상과 다른 칸이다.", "",
              "| 대상 | " + " | ".join(ORDER) + " | 오차단 |", "|" + "---|" * (len(ORDER) + 2)]
     diffs = []
@@ -189,45 +148,22 @@ def main():
     ap.add_argument("--quick", action="store_true")
     ap.add_argument("--only", help="쉼표로 구분한 대상만 실행(예: A,B,C)")
     ap.add_argument("--out", default=None)
+    ap.add_argument("--jobs", type=int, default=3, help="동시에 돌릴 대상 수(대상마다 서버 3개와 DB 1개)")
     a = ap.parse_args()
     out = ROOT / (a.out or ("results-quick" if a.quick else "results"))
-    random.seed(SEED)
-    for p in (8443, 8444, 8445, 8450, 8451, 8452, 8453):
+    only = a.only.split(",") if a.only else None
+    targets = [t for t in ["A", "B"] + VARIANTS if not only or t in only]
+    preflight(range(a.jobs))
+    for p in range(8450, 8454):
         if not port_free(p):
-            sys.exit(f"포트 {p}가 사용 중입니다. 떠 있는 relay/provider-mock/web을 먼저 끄세요.")
-    for jar in ("relay/target/relay-0.1.0-SNAPSHOT.jar", "provider-mock/target/provider-mock-0.1.0-SNAPSHOT.jar"):
-        if not (ROOT / jar).exists():
-            sys.exit(f"{jar} 가 없습니다. mvn package -DskipTests 를 먼저 하세요.")
-    only = set(a.only.split(",")) if a.only else None
+            sys.exit(f"포트 {p}가 사용 중입니다.")
     started = datetime.datetime.now().astimezone()
-    rows = []
-    ca = CA()
-    work = ROOT / ".lab-work"
-    work.mkdir(exist_ok=True)
-
-    if not only or "A" in only:
-        s1, s2 = baselines.serve(baselines.Portal("sec-a"), 8450), baselines.serve(baselines.Portal("pub-b"), 8451)
-        print("== A 스크래핑", flush=True)
-        run_system(ASystem((8450, 8451)), a.quick, rows, out)
-        s1.shutdown(); s2.shutdown()
-    if not only or "B" in only:
-        s1, s2 = baselines.serve(baselines.TokenApi("sec-a"), 8452), baselines.serve(baselines.TokenApi("pub-b"), 8453)
-        print("== B 단순 토큰 API", flush=True)
-        run_system(BSystem((8452, 8453)), a.quick, rows, out)
-        s1.shutdown(); s2.shutdown()
-    for v in VARIANTS:
-        if only and v not in only:
-            continue
-        print(f"== {v}", flush=True)
-        stack = CStack(v, work)
-        stack.start()   # Flyway가 스키마를 만든다(처음 실행일 때도 안전)
-        reset_db()
-        (stack.anchor_dir / "anchors.jsonl").unlink(missing_ok=True)
-        try:
-            c = CSystem(v, ca, stack.anchor_dir / "anchors.jsonl", DB_URL)
-            run_system(c, a.quick, rows, out)
-        finally:
-            stack.stop()
+    with multiprocessing.Manager() as m, ProcessPoolExecutor(a.jobs) as pool:
+        slots = m.Queue()
+        for i in range(a.jobs):
+            slots.put(i)
+        futures = [pool.submit(run_target, t, a.quick, slots) for t in targets]
+        rows = [r for f in futures for r in f.result()]   # 출력 순서는 대상 순서 그대로
 
     def sh(*cmd):
         try:
@@ -236,9 +172,9 @@ def main():
         except OSError:
             return ""
     meta = {"started_at": started.isoformat(), "finished_at": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
-            "seed": SEED, "quick": a.quick, "git_commit": sh("git", "rev-parse", "--short", "HEAD"),
-            "git_dirty": bool(sh("git", "status", "--porcelain", "--", "relay", "provider-mock", "attack-lab", "scripts")),
-            "python": platform.python_version(), "java": sh("java", "-version").splitlines()[0:2],
+            "jobs": a.jobs, "quick": a.quick, "git_commit": sh("git", "rev-parse", "--short", "HEAD"),
+            "git_dirty": bool(sh("git", "status", "--porcelain", "--", "relay", "provider-mock", "attack-lab")),
+            "python": platform.python_version(), "java": [x for x in sh("java", "-version").splitlines() if "Picked up" not in x],
             "trials": {x: TRIALS.get(x, DEFAULT_TRIALS) for x in ATTACKS}, "legit_requests": 50,
             "note": "합성 데이터, 로컬 단일 머신. EVALUATION.md 참고"}
     diffs = write_outputs(rows, out, meta)
