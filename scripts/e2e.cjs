@@ -38,7 +38,7 @@ function check(name, cond, extra = "") {
   const video = process.env.DEMO_VIDEO;
   const browser = await chromium.launch({ slowMo: video ? 700 : 0 });
   const size = { width: 1100, height: 800 };
-  const ctx = await browser.newContext({ viewport: size, ...(video ? { recordVideo: { dir: video, size } } : {}) });
+  const ctx = await browser.newContext({ viewport: size, ...(video ? { deviceScaleFactor: 2, recordVideo: { dir: video, size } } : {}) });
   const page = await ctx.newPage();
   await page.goto(WEB);
 
@@ -117,6 +117,7 @@ function check(name, cond, extra = "") {
   await page.waitForFunction(() => document.querySelector("#transfers tbody").textContent.includes("DELEGATION_REVOKED"));
   const list = await page.textContent("#transfers tbody");
   check("전송 내역에 완료와 거절이 보이고 값은 없다", list.includes("COMPLETED") && !values.some((v) => list.includes(v)));
+  if (video) await page.screenshot({ path: path.join(video, "screen.png"), fullPage: true });
   await page.locator("#attacks").scrollIntoViewIfNeeded();
   check("공격 비교 결과표가 보인다", (await page.locator("#attacks tbody tr").count()) === 14);
   const noAdmin = sh("curl -s -o /dev/null -w '%{http_code}' --cacert certs/ca.pem --cert certs/agent.pem --key certs/agent-key.pem https://localhost:8443/admin/audit/verify");

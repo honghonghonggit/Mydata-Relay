@@ -53,7 +53,7 @@ public class RegistryService {
     /**
      * 정보주체의 공개키(JWK) 등록. 기관은 이 키로 정보를 암호화하고 개인키는 브라우저에만 있다.
      * 개인키 성분이 섞여 있으면 거절한다. 새 키를 등록하면 이전 키는 폐기 표시한다.
-     * 한계: 이 키를 relay가 바꿔치기하면 막을 수 없다(PLAN.md 5절).
+     * 한계: 이 키를 relay가 바꿔치기하면 막을 수 없다(docs/DESIGN.md 8절).
      */
     @Transactional
     public UUID registerSubjectKey(UUID subjectId, String publicJwk) {

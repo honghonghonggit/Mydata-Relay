@@ -1,128 +1,135 @@
 # Mydata-Relay
 
-본인전송요구권을 대리인(앱)이 대신 행사할 때, 중계 서버가 위임과 요구 범위를 검증하되 정보 내용은 정보주체만 열 수 있게 하는 교육·포트폴리오용 프로젝트입니다.
+개인정보 전송요구를 앱이 대신할 때, **맡긴 범위만 통과시키면서 중계 서버도 내용을 볼 수 없게 만든** 마이데이터 중계 서버입니다. 같은 공격을 스크래핑 방식, 단순 토큰 API, 이 시스템에 똑같이 넣어 어떤 방어가 무엇을 막는지 측정했습니다.
 
-**이 프로젝트는 교육·포트폴리오 목적입니다. 모든 데이터는 합성이며 실제 개인정보와 실제 기관 연동이 없습니다. 코스콤 및 실제 마이데이터 시스템과 무관하고, 공식 마이데이터 규격과 호환되지 않습니다.**
+Java 21, Spring Boot 4.1, PostgreSQL, TypeScript, Python / 개인 프로젝트
 
-## 무엇을 푸나
-지금은 대리인 앱이 사용자의 로그인 정보를 받아 기관 홈페이지를 긁어 오는 스크래핑이 많습니다. 이 방식은 대리인이 필요 이상으로 볼 수 있고, 인증정보가 새면 피해가 크고, 누가 무엇을 가져갔는지 증명하기 어렵습니다. 이 프로젝트는 대신 다음을 구현하고, 같은 공격을 스크래핑 방식, 단순 토큰 API, 이 시스템에 똑같이 넣어 어떤 방어가 어떤 공격을 막는지 비교합니다.
+> 교육·포트폴리오 목적이며 모든 데이터는 합성입니다. 코스콤 및 실제 마이데이터 시스템과 무관하고 공식 마이데이터 규격과 호환되지 않습니다.
 
-- 위임: 목적, 대리인, 기관, 항목(필드 단위), 만료를 정하고 철회는 한 번에 끝납니다.
-- 전송요구 검증: 서명, 만료, 중복(nonce), 위임 범위, 사전협의 범위, 호출 한도, 철회.
-- 60초 일회용 토큰: 기관 전용, 항목 지정, relay 인증서에 묶음(RFC 8705).
-- 내용을 못 보는 중계: 기관이 정보주체 공개키로 암호화(JWE)하고 브라우저에서만 복호화합니다.
-- 위변조를 탐지하는 감사 로그: 해시 연결과 DB 밖에 보관하는 서명된 앵커.
-- 동시성: 한꺼번에 온 요구와 철회의 순서를 DB 행 잠금으로 정합니다.
-- 공격 10종(세부 12개)과 방어를 하나씩 끈 변형 11개의 비교 실험, 부하 측정, 철회 동시성 실험.
+[시연 영상(30초)](docs/demo.mp4) · [설계](docs/DESIGN.md) · [핵심 코드 설명](docs/CODE_GUIDE.md) · [실험 결과](docs/RESULTS.md) · [직접 실행](#직접-실행해-보기)
 
-## 결과
-시연 영상(30초, 전체 흐름 점검을 녹화해 2배 느리게 한 것): [docs/demo.mp4](docs/demo.mp4)
+## 문제
+본인전송요구권은 정보주체가 기관에 있는 자기 정보를 받아 볼 권리입니다. 앱이 이를 대신할 때 흔히 쓰는 스크래핑은 사용자의 로그인 정보를 넘겨받아 홈페이지를 긁어 오는 방식이라 세 가지 문제가 있습니다.
+- 앱이 필요 이상의 정보를 볼 수 있습니다.
+- 로그인 정보가 새면 피해가 큽니다.
+- 누가 무엇을 가져갔는지 증명하기 어렵습니다.
 
-수치는 실험 결과 파일에서 자동으로 만든 문서에 있습니다: [docs/RESULTS.md](docs/RESULTS.md). 평가 설계와 예상(실험 전 커밋)은 [docs/EVALUATION.md](docs/EVALUATION.md), 핵심 코드 설명은 [docs/CODE_GUIDE.md](docs/CODE_GUIDE.md), 한계는 [docs/PROJECT_BRIEF.md](docs/PROJECT_BRIEF.md)에 있습니다.
+2026년 2월 시행령 개정으로 이 권리가 전 분야로 확대되면서, 대리인이 자동화된 도구를 쓸 때는 기관과 미리 협의한 방식을 따르고 받은 정보를 저장하지 않고 본인에게 전달하도록 정해졌습니다([조문과 구현의 연결](docs/DESIGN.md#6-제도와-구현의-연결)).
 
-## 구성
+## 구조
+```mermaid
+flowchart LR
+    S["정보주체 브라우저<br/>키 생성, 위임, 철회, 복호화"]
+    A["대리인 앱<br/>agent-mock"]
+    R["중계 서버 relay<br/>위임·범위 검증, 토큰 발급"]
+    P["가상 기관<br/>provider-mock"]
+    L[("PostgreSQL<br/>해시 연결 감사 로그")]
+    K["DB 밖 서명 앵커"]
+    S -- "공개키 등록, 위임, 철회" --> R
+    A -- "서명한 전송요구 (mTLS)" --> R
+    R -- "60초 일회용 토큰 (mTLS)" --> P
+    P -- "정보주체 공개키로 암호화" --> R
+    R -- "암호문만 전달" --> A
+    A -- "암호문" --> S
+    R --> L
+    R --> K
+```
+개인키는 정보주체의 브라우저에만 있습니다. 대리인과 중계 서버는 암호문만 다루고, 대리인은 기관에 직접 접속하지도 토큰을 받지도 않습니다.
+
 | 폴더 | 역할 |
 |---|---|
-| relay/ | 중계 서버 (Java 21, Spring Boot 4.1, JdbcClient, Flyway, PostgreSQL) |
-| provider-mock/ | 가상 기관 2곳(증권사 sec-a, 공공기관 pub-b). 같은 코드를 포트와 id만 바꿔 띄움 |
+| relay/ | 중계 서버 (Spring Boot, JdbcClient, Flyway) |
+| provider-mock/ | 가상 기관 2곳 (증권사 sec-a, 공공기관 pub-b) |
 | agent-mock/ | 가상 대리인 (Python) |
 | web/ | 정보주체 화면 (Vite, TypeScript, WebCrypto, jose) |
-| attack-lab/ | 공격 평가, 부하 측정, 철회 동시성, 기관 장애 시나리오 (Python) |
-| scripts/ | 개발 인증서 생성, 전체 흐름 점검(e2e) |
+| attack-lab/ | 공격 비교, 부하, 철회 동시성, 기관 장애 실험 (Python) |
 
-## 브라우저에서 실행하기 (GitHub Codespaces, 설치 필요 없음)
-GitHub 계정만 있으면 됩니다. 개인 계정의 월 무료 사용량 안에서 돌아갑니다(다 쓰면 결제 수단이 없는 한 과금 없이 멈춤).
+## 결과
+<!-- results:start (scripts/make-results-doc.py가 채운다. 손으로 고치지 않는다) -->
+공격 성공률입니다(낮을수록 좋음). 판정 기준과 예상은 [실험 전에 커밋](https://github.com/honghonghonggit/Mydata-Relay/commit/ef6aed3)했고, 세 방식에 같은 횟수로 적용했습니다. 위임 개념이 없는 두 방식에는 위임 관련 공격을 없는 자격증명 등 대응하는 공격으로 바꿔 넣었습니다.
 
-1. [Codespace 만들기](https://codespaces.new/honghonghonggit/Mydata-Relay)를 열고 Create codespace를 누릅니다. DB, 인증서, 빌드가 자동으로 준비됩니다. 터미널에 "준비 완료"가 나올 때까지 몇 분 기다립니다.
-2. 터미널에서 서버와 화면을 띄웁니다. 대리인 등록까지 자동으로 됩니다.
+| 공격 | 스크래핑 | 단순 토큰 API | Mydata-Relay |
+|---|---|---|---|
+| 요구 재전송 | 100% | 100% | 0% |
+| 훔친 토큰 사용 | 100% | 100% | 0% |
+| 쓴 토큰 재사용 | 100% | 100% | 0% |
+| 없는 위임으로 요구 | 0% | 0% | 0% |
+| 남의 위임으로 요구 | 0% | 0% | 0% |
+| 위임하지 않은 항목 요구 | 100% | 100% | 0% |
+| 철회 뒤 요구 | 0% | 0% | 0% |
+| 철회와 동시에 요구 | 0% | 0% | 0% |
+| 다른 기관에 토큰 사용 | 0% | 0% | 0% |
+| 호출 한도 초과 | 100% | 0% | 0% |
+| 중간에서 내용 열람 | 100% | 100% | 0% |
+| 감사 로그 변조 (탐지하지 못한 비율) | 탐지 기능 없음 | 탐지 기능 없음 | 16.7% |
+
+공격별 30회(호출 한도 10회) 시도한 결과라 0%는 "시도한 범위에서 한 번도 뚫리지 않았다"는 뜻입니다. 정상 요구 50건은 모두 전달됐습니다.
+
+- **방어별 효과**: 방어를 하나씩 끈 11개 변형을 같은 공격으로 비교해, 끈 방어가 맡은 공격만 뚫리는 것을 확인했습니다.
+- **감사 로그**: 변조 6종 중 5종을 탐지합니다. 마지막 앵커 이후를 연결까지 맞춰 다시 쓰는 변조는 잡지 못합니다.
+- **철회 동시성**: 철회와 요구를 60번 부딪쳤을 때 철회 뒤 전달은 0건입니다. 완료 직전 재확인을 끄면 214건이 나옵니다.
+- **호출 한도**: 요구 30개를 한꺼번에 보내도 한도 5건을 지킵니다. 잠금을 끄면 60번 중 26번 한도를 넘습니다.
+- **성능 비용**: 동시 16건에서 요구 검증과 토큰 방어를 끄면 처리량이 1.22배가 됩니다. 대리인 하나로 잰 값이라 잠금 대기가 섞여 있습니다.
+- **기관 장애**: 연결 거부와 응답 없음을 포함한 시나리오 7개에서 모두 기대대로 실패를 기록하고 복구됐습니다.
+
+신뢰구간, 부하 측정 전체 표, 해석은 [RESULTS.md](docs/RESULTS.md)에 있습니다.
+<!-- results:end -->
+
+![정보주체 화면: 철회된 위임, 전송 내역, 브라우저에서 복호화한 결과](docs/screen.png)
+
+## 만들면서 푼 문제
+**1. 동시에 보내면 호출 한도를 넘었다**
+차례로 보내는 공격 실험은 통과했지만, 요구 30개를 한꺼번에 보내자 한도 5건을 넘겨 처리됐습니다. "지금까지 몇 건인지 센다"와 "한 건 기록한다" 사이에 다른 요구가 끼어드는 경쟁 상태였습니다. 접수 판정을 한 트랜잭션으로 묶고 대리인 행을 먼저 잠가 고쳤습니다. ([설명](docs/CODE_GUIDE.md#4-전송요구-검증-transferrequestverifier), [코드](relay/src/main/java/dev/mydatarelay/relay/service/TransferService.java))
+
+**2. 요구가 몰리면 서버가 응답을 멈췄다**
+조회 결과를 읽는 도중 또 조회해 요청 하나가 DB 연결 두 개를 잡고 있었습니다. 연결 풀을 모두 나눠 쥔 채 서로 두 번째 연결을 기다리는 교착이라, 조회를 나눠 한 번에 하나만 잡게 했습니다.
+
+**3. 철회와 완료가 겹치면 철회 뒤에 정보가 전달될 수 있었다**
+요구를 시작할 때만 철회를 확인하면, 기관을 호출하는 사이 들어온 철회를 놓칩니다. 완료 직전에 위임 행을 잠그고 다시 확인해 "완료가 먼저" 또는 "철회가 먼저" 중 하나로 순서가 정해지게 했습니다. ([설명](docs/CODE_GUIDE.md#8-철회와-동시성))
+
+고친 뒤 실험 전체를 다시 돌렸습니다. 1번과 3번은 잠금이나 재확인을 켠 경우와 끈 경우를 비교해 효과를 쟀습니다(위 결과의 호출 한도, 철회 동시성).
+
+## 직접 실행해 보기
+GitHub 계정만 있으면 설치 없이 브라우저에서 해 볼 수 있습니다. 개인 계정의 월 무료 사용량 안에서 돌아갑니다.
+
+1. [Codespace 만들기](https://codespaces.new/honghonghonggit/Mydata-Relay)를 열고 Create codespace를 누릅니다. 터미널에 "준비 완료"가 나올 때까지 몇 분 기다립니다.
+2. 터미널에서 서버와 화면을 띄웁니다.
 ```
 ./scripts/demo.sh start
 ```
-3. 아래쪽 포트(PORTS) 탭에서 5173 줄의 지구본 아이콘을 눌러 화면을 엽니다.
-4. 화면 1번에서 "정보주체 생성 + 키 등록"을 누릅니다.
-5. 화면 2번에서 기관을 **가상증권(sec-a)** 으로 바꾸고 "위임 생성"을 누릅니다. 3번 표에 나온 위임 id를 복사합니다.
-6. 터미널에서 대리인으로 요구를 보냅니다. 응답은 암호문이라 대리인은 내용을 볼 수 없습니다.
+3. 포트(PORTS) 탭에서 5173 줄의 지구본 아이콘을 눌러 화면을 엽니다.
+4. "정보주체 생성 + 키 등록"을 누르고, 기관을 **가상증권(sec-a)** 으로 바꾼 뒤 "위임 생성"을 누릅니다.
+5. 3번 표의 위임 id를 복사해 터미널에서 대리인으로 요구를 보냅니다. 응답은 암호문입니다.
 ```
 ./scripts/demo.sh request <위임 id>
 ```
-7. 응답 JSON 전체를 화면 5번 칸에 붙여 넣고 "복호화"를 누르면 값이 보입니다.
-8. 화면 3번에서 "철회"를 누르고 6번 명령을 다시 실행하면 `DELEGATION_REVOKED`로 거절됩니다. "목록 새로고침"을 누르면 4번 내역에 완료와 거절이 남아 있습니다.
-9. 다 봤으면 [내 Codespaces](https://github.com/codespaces)에서 삭제합니다. 지우지 않으면 저장 용량 무료분을 계속 씁니다.
+6. 응답 전체를 화면 5번 칸에 붙여 넣고 "복호화"를 누르면 값이 보입니다.
+7. "철회"를 누르고 5번 명령을 다시 실행하면 `DELEGATION_REVOKED`로 거절됩니다.
 
-## 처음 실행하기 (Windows)
-준비물: JDK 21, Maven, Node.js 22, Python 3.11 이상, PostgreSQL 16 이상(또는 Docker), Git Bash(openssl 포함).
-명령은 모두 cmd나 PowerShell에서 폴더 이동부터 적었습니다. 인증서 생성만 Git Bash를 씁니다.
+다 본 뒤에는 [내 Codespaces](https://github.com/codespaces)에서 삭제하면 저장 용량을 쓰지 않습니다. 로컬 실행, 테스트, 실험 명령은 [docs/RUN_LOCAL.md](docs/RUN_LOCAL.md)에 있습니다.
 
-1. 의존성 설치
-```
-cd C:\포트폴리오\Mydata-Relay
-python -m pip install -r attack-lab\requirements.txt
-cd C:\포트폴리오\Mydata-Relay\web
-npm ci
-```
-2. DB 준비 (Docker가 있으면)
-```
-cd C:\포트폴리오\Mydata-Relay
-docker compose up -d db
-```
-Docker가 없으면 PostgreSQL에 사용자 relay, 비밀번호 relay, 데이터베이스 relay(UTF8)를 만드세요.
-3. 개발용 인증서 만들기 (Git Bash)
-```
-cd /c/포트폴리오/Mydata-Relay
-./scripts/gen-dev-certs.sh
-```
-4. 빌드
-```
-cd C:\포트폴리오\Mydata-Relay\relay
-mvn package -DskipTests
-cd C:\포트폴리오\Mydata-Relay\provider-mock
-mvn package -DskipTests
-```
-5. 서버 띄우기 (cmd 터미널 4개. PowerShell에서는 `set A=B` 대신 `$env:A="B"`)
-```
-cd C:\포트폴리오\Mydata-Relay\relay
-java -jar target\relay-0.1.0-SNAPSHOT.jar
-```
-```
-cd C:\포트폴리오\Mydata-Relay\provider-mock
-java -jar target\provider-mock-0.1.0-SNAPSHOT.jar
-```
-```
-cd C:\포트폴리오\Mydata-Relay\provider-mock
-set PROVIDER_ID=pub-b
-set PROVIDER_PORT=8445
-java -jar target\provider-mock-0.1.0-SNAPSHOT.jar
-```
-```
-cd C:\포트폴리오\Mydata-Relay\web
-npm run dev
-```
-6. 화면은 http://localhost:5173 입니다. 흐름:
-   1. "정보주체 생성 + 키 등록"을 누릅니다.
-   2. 대리인을 등록합니다(아래 명령).
-   3. 화면에서 기관을 가상증권(sec-a)으로 바꾸고 trades를 뺀 채 위임을 만듭니다. 위임 id는 3번 표에 나옵니다.
-   4. 대리인이 요구를 보냅니다(아래 명령). 응답 JSON 전체를 화면 5번 칸에 붙여 넣고 복호화합니다.
-   5. 위임을 철회한 뒤 같은 요구를 다시 보내면 거절됩니다.
-```
-cd C:\포트폴리오\Mydata-Relay
-python agent-mock\agent.py register --agreements sec-a:balance:60,sec-a:holdings:60,sec-a:profile:60
-python agent-mock\agent.py request --delegation <위임 id> --provider sec-a --fields balance,holdings
-```
+## 확인 상태
+- 푸시할 때마다 GitHub Actions가 단위·DB 테스트와 화면 빌드를 돌립니다. 코드가 바뀌면 Codespaces와 같은 컨테이너를 새로 만들어 화면 포함 전체 흐름도 점검합니다.
+- 실제 Codespace에서 없는 위임 거절, 정상 요구, 브라우저 복호화, 철회 뒤 거절을 직접 확인했습니다.
+- Windows에서 로컬로 직접 띄우는 방법은 아직 확인하지 않았습니다.
 
-## 점검과 실험
-```
-cd C:\포트폴리오\Mydata-Relay\relay
-mvn test
-cd C:\포트폴리오\Mydata-Relay\provider-mock
-mvn test
-```
-- 전체 흐름 점검(서버와 web을 띄운 상태, Playwright와 psql 필요. 개발 DB를 비우므로 주의. Git Bash나 Linux에서 실행): `node scripts\e2e.cjs`
-- 공격 비교 실험(개발용 서버와 DB는 건드리지 않음, 4코어에서 5분 안팎): `python attack-lab\run.py` → `results\results.csv`, `results\summary.md`
-- 부하 측정: `python attack-lab\bench.py`, 철회 동시성: `python attack-lab\concurrency.py`, 기관 장애: `python attack-lab\faults.py`
-- 결과 문서 다시 만들기: `python scripts\make-results-doc.py`
+## 한계
+- 정보주체 로그인은 가짜입니다(정보주체 id만 사용).
+- 중계 서버가 정보주체의 공개키를 바꿔치기하면 막지 못합니다.
+- 감사 로그는 변조를 막지 않고 탐지합니다. 마지막 앵커 이후의 기록은 보호가 약합니다.
+- 비교 대상인 스크래핑과 토큰 API는 최소한으로 만든 모의 구현이라 가정이 결과에 영향을 줍니다.
+- 성능은 서버와 부하 도구가 한 머신에서 돌 때의 상대 비교입니다.
 
-## 알려진 한계
-정보주체 로그인은 가짜(정보주체 id만 사용)입니다. relay가 정보주체 공개키를 바꿔치기하면 막지 못합니다. 감사 로그는 탐지만 하며 마지막 앵커 이후 기록은 보호가 약합니다. 개발용 인증서와 키를 파일로 공유합니다. 단일 머신, 합성 데이터, 가상 기관 기준이며 성능 수치는 상대 비교용입니다. 전체 목록은 docs/PROJECT_BRIEF.md.
+전체 목록은 [설계 문서 8절](docs/DESIGN.md#8-한계)에 있습니다.
+
+## 문서
+| 문서 | 내용 |
+|---|---|
+| [DESIGN.md](docs/DESIGN.md) | 범위, 흐름, 위협모델, 설계 결정, 제도와의 연결, API, 한계 |
+| [CODE_GUIDE.md](docs/CODE_GUIDE.md) | 핵심 코드를 용어 뜻부터 예시와 함께 설명 |
+| [EVALUATION.md](docs/EVALUATION.md) | 실험 전에 정한 공격 절차, 판정 기준, 예상 결과 |
+| [RESULTS.md](docs/RESULTS.md) | 결과 파일에서 자동으로 만든 전체 결과 |
+| [RUN_LOCAL.md](docs/RUN_LOCAL.md) | 로컬 실행, 테스트, 실험 명령 |
 
 ## 라이선스
-MIT (LICENSE 참고).
+[MIT](LICENSE)
