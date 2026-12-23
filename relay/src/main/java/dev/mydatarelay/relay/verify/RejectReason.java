@@ -10,5 +10,7 @@ public enum RejectReason {
     FIELD_NOT_AGREED,
     NO_FIELDS,
     DUPLICATE_NONCE,
-    RATE_LIMITED
+    RATE_LIMITED,
+    BAD_SIGNATURE,
+    NO_SUBJECT_KEY
 }

@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Mydata-Relay 정보주체 화면</title>
+  </head>
+  <body>
+    <h1>정보주체 화면 (개발용, 합성 데이터)</h1>
+    <section>
+      <h2>1. 키 만들기</h2>
+      <p>키 쌍을 이 브라우저에서 만들고 공개키만 relay에 등록합니다. 개인키는 이 브라우저(IndexedDB)를 떠나지 않습니다.</p>
+      <label>이름 <input id="name" value="합성 사용자" /></label>
+      <button id="create">정보주체 생성 + 키 등록</button>
+      <p>정보주체 id: <code id="subject-id">(없음)</code></p>
+    </section>
+    <section>
+      <h2>2. 받은 정보 열기</h2>
+      <p>대리인이 전달한 암호문(JWE)을 붙여 넣으면 이 브라우저의 개인키로만 열립니다.</p>
+      <textarea id="jwe" rows="6" cols="80"></textarea><br />
+      <button id="decrypt">복호화</button>
+      <pre id="result"></pre>
+    </section>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

@@ -146,7 +146,7 @@ API 초안:
 
 ## 8. 기술 스택과 일정
 
-스택: Java 21, Spring Boot 4.1.x, Spring Security, JDBC(JdbcClient), PostgreSQL, Flyway, Testcontainers / React, TypeScript, Vite, WebCrypto와 jose / k6, Docker Compose, GitHub Actions. 공격 도구는 Python. 전부 무료.
+스택: Java 21, Spring Boot 4.1.x, Spring Security, JDBC(JdbcClient), PostgreSQL, Flyway, Testcontainers / TypeScript(우선 순수 DOM, 필요하면 React), Vite, WebCrypto와 jose / k6, Docker Compose, GitHub Actions. 공격 도구는 Python. 전부 무료.
 - Spring Boot 4.0은 2026-12-31에 지원이 끝나므로 쓰지 않는다. [6] 정확한 버전은 프로젝트 생성 시 start.spring.io에서 확인한다.
 - 데모는 로컬 Docker Compose와 시연 영상이 기본이다. 무료 배포 서비스는 앞단에서 TLS를 끝내는 경우가 많아 mTLS를 그대로 보여 주기 어렵다. 공개 배포는 web 화면만 5단계에서 검토한다.
 
@@ -196,3 +196,4 @@ API 초안:
 - 2026-12-23: 최초 작성
 - 2026-12-23: 이름을 Mydata-Relay로 확정, 로컬 폴더와 레포 주소 반영
 - 2026-12-23: 캡스톤 안 함, 가상 기관(증권사 sec-a, 공공기관 pub-b), 레포 공개로 확정. 브랜치 없이 main에서 작업. JPA 대신 JdbcClient 사용(철회 동시성에서 SQL을 직접 다루기 위해). 1단계 구현 시작
+- 2026-12-23: 2단계 구현 완료(인증서 묶음 토큰, JWE 암호화, 해시 연결 감사 로그와 외부 앵커). 웹은 우선 React 없이 순수 TypeScript로 시작

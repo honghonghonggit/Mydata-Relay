@@ -20,6 +20,10 @@ spring:
           truststore:
             certificate: ${CERT_DIR:../certs}/ca.pem
 relay:
-  # 1단계 임시: 기관과 공유하는 HMAC 비밀. 2단계에서 인증서 묶음 토큰으로 교체.
-  token-secret: ${PROVIDER_TOKEN_SECRET:dev-only-shared-secret}
+  cert-dir: ${CERT_DIR:../certs}
   token-ttl-seconds: 60
+  # 감사 로그의 주체 식별자는 이 키로 HMAC한 값만 남긴다. 운영에서는 반드시 교체.
+  audit-hmac-key: ${AUDIT_HMAC_KEY:dev-only-audit-hmac-key}
+  # 앵커(마지막 해시의 서명)는 DB 밖의 이 폴더에 파일로 쌓는다.
+  anchor-dir: ${ANCHOR_DIR:./anchors}
+  anchor-interval-seconds: 60

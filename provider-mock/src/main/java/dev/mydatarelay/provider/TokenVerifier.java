@@ -1,20 +1,19 @@
 package dev.mydatarelay.provider;
 
-import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.json.JsonMapper;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
+import java.security.PublicKey;
 import java.time.Instant;
-import java.util.Base64;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import javax.crypto.Mac;
-import javax.crypto.spec.SecretKeySpec;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
- * relay가 발급한 일회용 토큰 검증. 형식: base64url(claims JSON) + "." + base64url(HMAC-SHA256).
- * claims: jti, aud(기관 id), fields, exp(epoch 초). 사용한 jti는 만료까지 기억해 재사용을 막는다.
+ * relay가 발급한 일회용 토큰 검증. 형식: base64url(claims JSON) "." base64url(RSA-SHA256 서명).
+ * 확인 순서: 서명(relay 공개키) → 기관 일치(aud) → 만료 → 인증서 묶음(cnf, RFC 8705) → 1회용(jti).
+ * 1회용 판정은 맨 마지막에 해서, 다른 이유로 거절된 토큰이 소모되지 않게 한다.
+ * 사용한 jti는 만료까지 메모리에 기억한다(재시작하면 사라진다. 한계로 문서화).
  */
 public class TokenVerifier {
     public record Claims(String jti, Set<String> fields, String requestId) {
@@ -26,44 +25,39 @@ public class TokenVerifier {
         }
     }
 
-    private final byte[] secret;
+    private final PublicKey relayKey;
     private final String providerId;
     private final JsonMapper mapper = JsonMapper.builder().build();
     private final ConcurrentHashMap<String, Long> used = new ConcurrentHashMap<>();
 
-    public TokenVerifier(String secret, String providerId) {
-        this.secret = secret.getBytes(StandardCharsets.UTF_8);
+    public TokenVerifier(PublicKey relayKey, String providerId) {
+        this.relayKey = relayKey;
         this.providerId = providerId;
     }
 
-    public Claims verifyAndConsume(String token, Instant now) throws Invalid {
+    /** presentedThumbprint: 이번 TLS 연결에서 클라이언트가 제시한 인증서의 SHA-256 지문(base64url). */
+    public Claims verifyAndConsume(String token, String presentedThumbprint, Instant now) throws Invalid {
         String[] parts = token == null ? new String[0] : token.split("\\.");
         if (parts.length != 2) throw new Invalid("malformed");
-        byte[] expected;
+        byte[] sig;
         try {
-            Mac mac = Mac.getInstance("HmacSHA256");
-            mac.init(new SecretKeySpec(secret, "HmacSHA256"));
-            expected = mac.doFinal(parts[0].getBytes(StandardCharsets.US_ASCII));
-        } catch (Exception e) {
-            throw new IllegalStateException(e);
-        }
-        byte[] given;
-        try {
-            given = Base64.getUrlDecoder().decode(parts[1]);
+            sig = Keys.unb64u(parts[1]);
         } catch (IllegalArgumentException e) {
             throw new Invalid("malformed");
         }
-        // 상수 시간 비교
-        if (!MessageDigest.isEqual(expected, given)) throw new Invalid("bad signature");
+        if (!Keys.verify(relayKey, parts[0].getBytes(StandardCharsets.US_ASCII), sig)) throw new Invalid("bad signature");
         JsonNode c;
         try {
-            c = mapper.readTree(Base64.getUrlDecoder().decode(parts[0]));
+            c = mapper.readTree(Keys.unb64u(parts[0]));
         } catch (Exception e) {
             throw new Invalid("malformed");
         }
         if (!providerId.equals(c.path("aud").asString())) throw new Invalid("wrong audience");
         long exp = c.path("exp").asLong();
         if (exp <= now.getEpochSecond()) throw new Invalid("expired");
+        String bound = c.path("cnf").path("x5t#S256").asString();
+        if (bound.isEmpty() || presentedThumbprint == null || !bound.equals(presentedThumbprint))
+            throw new Invalid("token is bound to another certificate");
         String jti = c.path("jti").asString();
         used.values().removeIf(e -> e <= now.getEpochSecond());
         if (used.putIfAbsent(jti, exp) != null) throw new Invalid("already used");

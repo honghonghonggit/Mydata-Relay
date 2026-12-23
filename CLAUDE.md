@@ -16,10 +16,12 @@
 ## 구조
 - relay/: Spring Boot 4.1.x, Java 21, Maven, JdbcClient. 중계 서버(8443, mTLS).
 - provider-mock/: 가상 기관(8444, PROVIDER_ID로 sec-a/pub-b 선택).
-- scripts/: gen-dev-certs.sh(개발 인증서), e2e-stage1.sh(1단계 확인)
-- (예정) agent-mock/, web/, attack-lab/(Python)
+- agent-mock/agent.py: 가상 대리인(Python, cryptography 필요). mTLS 접속 + 본문 서명
+- web/: 정보주체 화면(Vite, TypeScript, jose). 브라우저에서 키 생성과 복호화
+- scripts/: gen-dev-certs.sh(개발 인증서), e2e.cjs(2단계 확인, 서비스가 떠 있어야 함)
+- (예정) attack-lab/(Python)
 - docker-compose.yml: PostgreSQL
 
 ## 명령 (Windows)
 cd C:\포트폴리오\Mydata-Relay\relay
-mvn test
+mvn test   (relay와 provider-mock 각각. relay 테스트는 PostgreSQL과 certs/가 필요하고 DB가 없으면 DB 테스트는 건너뜀)

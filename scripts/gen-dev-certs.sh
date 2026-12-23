@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p certs && cd certs
 rm -f *.pem *.csr *.srl *.ext
-openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/CN=mydata-relay-dev-ca" -keyout ca-key.pem -out ca.pem 2>/dev/null
+openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/CN=mydata-relay-dev-ca" -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign" -keyout ca-key.pem -out ca.pem 2>/dev/null
 make() { # name, CN
   openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$1-key.pem" 2>/dev/null
   openssl req -new -key "$1-key.pem" -subj "/CN=$2" -out "$1.csr"
