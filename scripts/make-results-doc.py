@@ -74,7 +74,7 @@ L += ["### 읽는 법", "",
 first = {(r["system"], r["attack"]): r["successes"] for r in rows("first-run/results.csv")}
 if first:
     changed = [f"{r['system']} {r['attack']}" for r in res if first.get((r["system"], r["attack"])) != r["successes"]]
-    L += ["### 재현 확인", "", f"철회 잠금을 넣기 전 코드로 돌린 첫 실행(`results/first-run/`)과 성공 횟수를 비교하면 {len(res)}개 항목 중 다른 것은 {len(changed)}개다" + (": " + ", ".join(changed) if changed else "") + ".", ""]
+    L += ["### 재현 확인", "", f"철회 잠금과 접수 잠금을 넣기 전 코드로 돌린 첫 실행(`results/first-run/`)과 성공 횟수를 비교하면 {len(res)}개 항목 중 다른 것은 {len(changed)}개다" + (": " + ", ".join(changed) if changed else "") + ".", ""]
 
 # 2. 철회 동시성
 conc = rows("concurrency.csv")
@@ -85,6 +85,15 @@ if conc:
     for r in conc:
         L.append(f"| {r['config']} | {r['trials']} | {r['completed_requests']} | {r['revoked_in_flight']} | {r['server_violations']} | {r['trials_with_violation']} | {r['client_post_ack_delivered_trials']} | {r['client_inflight_completed']} |")
     L += ["", "해석: 철회 확인을 요구 시작 때만 하면(no-recheck) 기관을 호출하는 동안 철회된 요구가 철회 뒤에 전달되는 창이 실제로 생긴다. 완료 직전에 위임 행을 FOR SHARE로 잠그고 다시 읽으면(full) 철회와 완료의 순서가 DB 잠금으로 정해져 서버 위반이 없다. 클라이언트가 보는 \"진행 중 완료\"는 철회 응답보다 먼저 서버에서 완료된 요구의 응답이 늦게 도착한 것이라 정책상 허용되는 요구다(CODE_GUIDE.md 8절).", ""]
+
+# 3. 부하
+burst = rows("burst.csv")
+if burst:
+    L += ["### 한꺼번에 몰아 보낸 요구", "",
+          f"새 대리인(한도 분당 {burst[0]['limit']}회)이 요구 {burst[0]['burst']}개를 동시에 보내고, 같은 nonce {burst[0]['burst']}개도 동시에 보낸다. no-lock은 접수 판정의 대리인 행 잠금만 끈 것이다.", "",
+          "| 설정 | 시도 | 한도를 넘은 시도 | 한 번에 전달된 최대 수 | nonce가 두 번 이상 통과한 시도 |", "|---|---|---|---|---|"]
+    L += [f"| {r['config']} | {r['trials']} | {r['trials_over_limit']} | {r['max_delivered']} | {r['trials_nonce_reused']} |" for r in burst]
+    L += ["", "해석: 한도 검사는 \"세어 보고 넣는\" 두 단계라 잠그지 않으면 동시에 온 요구가 함께 통과한다. T8은 요구를 차례로만 보내서 이 결함을 잡지 못했고 따로 확인해 고쳤다. nonce는 잠금이 없어도 DB의 UNIQUE가 막는다.", ""]
 
 # 3. 부하
 perf = rows("perf.csv")
@@ -111,7 +120,7 @@ if perf:
             cells = [f"{med(float(r[k]) for r in rs):.1f}" for k in ("p50_ms", "p95_ms", "p99_ms", "rps")]
             L.append(f"| {n} | {c} | " + " | ".join(cells) + (" | - | - | " if n == "full" else f" | {med(ratio):.2f} ({lo:.2f}~{hi:.2f}) | {'예' if seen else '아니오'} | ") + f"{sum(int(r['errors']) for r in rs)} |")
     L += ["", "full과 처리량 차이가 구분된 설정: " + (", ".join(clear) if clear else "없음") + ". 나머지는 이 환경에서 측정 편차보다 작아 \"비용이 없다\"가 아니라 \"구분하지 못했다\"로 읽는다.",
-          "한계: 부하를 만드는 파이썬 클라이언트도 같은 CPU를 나눠 쓰므로 처리량은 relay의 최대치가 아니다. 모든 설정에서 mTLS와 본문 서명 검증은 켜져 있어 그 비용은 이 비교에 나타나지 않는다.", ""]
+          "한계: 부하를 만드는 파이썬 클라이언트도 같은 CPU를 나눠 쓰므로 처리량은 relay의 최대치가 아니다. 모든 설정에서 mTLS와 본문 서명 검증은 켜져 있어 그 비용은 이 비교에 나타나지 않는다. 또 모든 요구를 대리인 하나가 보낸다. full은 같은 대리인의 요구를 접수 잠금으로 한 줄로 세우고 D8을 끈 설정은 그 잠금도 생략하므로, 동시성 16에서 벌어진 차이에는 잠금 대기가 섞여 있다. 대리인이 여럿일 때의 값은 재지 않았다.", ""]
 
 # 4. 기관 장애
 faults = rows("faults.csv")

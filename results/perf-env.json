@@ -1,0 +1,25 @@
+{
+  "cpu_count": 4,
+  "platform": "Linux-6.18.44-fc-v5705-x86_64-with-glibc2.39",
+  "python": "3.13.18",
+  "java": [
+    "openjdk version \"21.0.13.1\" 2026-11-17",
+    "OpenJDK Runtime Environment (build 21.0.13.1+2-1-24.04.1-Ubuntu)",
+    "OpenJDK 64-Bit Server VM (build 21.0.13.1+2-1-24.04.1-Ubuntu, mixed mode, sharing)"
+  ],
+  "git_commit": "d33d522",
+  "git_dirty": false,
+  "quick": false,
+  "warmup_requests": 3000,
+  "plan": [
+    [
+      1,
+      100
+    ],
+    [
+      16,
+      600
+    ]
+  ],
+  "rounds": 12
+}

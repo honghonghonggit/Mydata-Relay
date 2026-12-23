@@ -1,0 +1,25 @@
+{
+  "started_at": "2026-12-23T03:56:01.869904+00:00",
+  "finished_at": "2026-12-23T04:08:53+00:00",
+  "seed": 20261228,
+  "quick": false,
+  "git_commit": "ef6aed3",
+  "python": "3.13.18",
+  "java": "see `java -version`",
+  "trials": {
+    "T1": 30,
+    "T2": 30,
+    "T3": 30,
+    "T4a": 30,
+    "T4b": 30,
+    "T5": 30,
+    "T6a": 30,
+    "T6b": 30,
+    "T7": 30,
+    "T8": 10,
+    "T9": 30,
+    "T10": 30
+  },
+  "legit_requests": 50,
+  "note": "합성 데이터, 로컬 단일 머신. EVALUATION.md 참고"
+}

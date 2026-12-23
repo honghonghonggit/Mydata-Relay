@@ -1,4 +1,4 @@
-// 2단계 끝 기준 확인: 브라우저에서만 내용이 보이고, 감사 로그 변조가 탐지된다.
+// 전체 흐름 점검: 화면에서 위임·철회하고, 브라우저에서만 내용이 보이고, 감사 로그 변조가 탐지된다.
 // 전제: certs/ 생성, PostgreSQL, relay(8443), provider-mock(8444), web(npm run dev, 5173) 실행 중.
 // 실행: node scripts/e2e.cjs   (프로젝트 루트에서. 실행 전에 DB 데이터와 앵커 파일을 비운다)
 const { execFileSync, execSync } = require("node:child_process");
@@ -34,8 +34,11 @@ function check(name, cond, extra = "") {
   const anchorFile = path.join(ROOT, "relay", "anchors", "anchors.jsonl");
   if (fs.existsSync(anchorFile)) fs.writeFileSync(anchorFile, "");
 
-  const browser = await chromium.launch();
-  const ctx = await browser.newContext();
+  // DEMO_VIDEO=폴더 를 주면 천천히 움직이며 화면을 녹화한다(시연 영상용)
+  const video = process.env.DEMO_VIDEO;
+  const browser = await chromium.launch({ slowMo: video ? 700 : 0 });
+  const size = { width: 1100, height: 800 };
+  const ctx = await browser.newContext({ viewport: size, ...(video ? { recordVideo: { dir: video, size } } : {}) });
   const page = await ctx.newPage();
   await page.goto(WEB);
 
@@ -50,12 +53,13 @@ function check(name, cond, extra = "") {
   // 2. 대리인 등록과 위임
   const reg = agent("register", "--agreements", "sec-a:balance:5,sec-a:holdings:5,sec-a:trades:5");
   check("대리인 등록", reg.status === 201);
-  const exp = new Date(Date.now() + 3600e3).toISOString();
-  const del = await page.evaluate(async ([s, a, e]) => {
-    const r = await fetch("/api/delegations", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ subjectId: s, agentId: a, providerId: "sec-a", purpose: "자산 조회", fields: ["balance", "holdings"], expiresAt: e }) });
-    return r.json();
-  }, [subjectId, reg.id, exp]);
+  await page.click("#reload");
+  await page.waitForSelector(`#agent option[value="${reg.id}"]`, { state: "attached" });
+  await page.selectOption("#agent", reg.id);
+  await page.selectOption("#provider", "sec-a");
+  await page.uncheck('#fields input[value="profile"]');
+  await page.click("#delegate");
+  const del = { id: await page.getAttribute("#delegations button[data-revoke]", "data-revoke") };
   check("위임 생성", !!del.id);
 
   // 3. 정상 요구 → 암호문만 돌아온다
@@ -65,7 +69,7 @@ function check(name, cond, extra = "") {
   check("대리인이 받은 응답에 평문 값이 없다", !JSON.stringify(ok).includes('"value"') && jwe.split(".").length === 5);
 
   // 4. 정보주체 브라우저에서만 열린다
-  await page.fill("#jwe", jwe);
+  await page.fill("#jwe", JSON.stringify(ok)); // 대리인이 받은 응답 전체를 붙여 넣는다
   await page.click("#decrypt");
   await page.waitForFunction(() => document.getElementById("result").textContent.length > 0);
   const text = await page.textContent("#result");
@@ -105,9 +109,18 @@ function check(name, cond, extra = "") {
   check("본문 서명이 없으면 거절", sig.httpStatus === 403 && sig.body.reason === "BAD_SIGNATURE");
   const nocert = agent("request", "--delegation", del.id, "--provider", "sec-a", "--fields", "balance", "--no-cert");
   check("인증서 없이는 401", nocert.httpStatus === 401);
-  const rev = await page.evaluate(async ([d, s]) => (await fetch(`/api/delegations/${d}?subjectId=${s}`, { method: "DELETE" })).status, [del.id, subjectId]);
+  await page.click("#delegations button[data-revoke]");
+  await page.waitForFunction(() => document.querySelector("#delegations tbody").textContent.includes("철회됨"));
   const after = agent("request", "--delegation", del.id, "--provider", "sec-a", "--fields", "balance");
-  check("철회 후 요구는 거절", rev === 204 && after.body.reason === "DELEGATION_REVOKED");
+  check("화면에서 철회한 뒤 요구는 거절", after.httpStatus === 403 && after.body.reason === "DELEGATION_REVOKED");
+  await page.click("#reload");
+  await page.waitForFunction(() => document.querySelector("#transfers tbody").textContent.includes("DELEGATION_REVOKED"));
+  const list = await page.textContent("#transfers tbody");
+  check("전송 내역에 완료와 거절이 보이고 값은 없다", list.includes("COMPLETED") && !values.some((v) => list.includes(v)));
+  await page.locator("#attacks").scrollIntoViewIfNeeded();
+  check("공격 비교 결과표가 보인다", (await page.locator("#attacks tbody tr").count()) === 14);
+  const noAdmin = sh("curl -s -o /dev/null -w '%{http_code}' --cacert certs/ca.pem --cert certs/agent.pem --key certs/agent-key.pem https://localhost:8443/admin/audit/verify");
+  check("대리인 인증서로는 관리자 경로 403", noAdmin === "403");
 
   // 7. 감사 로그: 정상일 때 통과, 변조하면 탐지
   const v1 = curlJson("https://localhost:8443/admin/audit/verify");
@@ -125,6 +138,7 @@ function check(name, cond, extra = "") {
   const back = curlJson("https://localhost:8443/admin/audit/verify");
   check("원래대로 되돌리면 다시 통과", back.ok === true);
 
+  await ctx.close();
   await browser.close();
   console.log(failed === 0 ? "\n전부 통과" : `\n실패 ${failed}건`);
   process.exit(failed === 0 ? 0 : 1);

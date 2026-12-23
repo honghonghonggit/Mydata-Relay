@@ -1,0 +1,4 @@
+config,trials,completed_requests,revoked_in_flight,server_violations,trials_with_violation,client_post_ack_delivered_trials,client_inflight_completed
+full,60,403,223,0,0,0,11
+no-recheck,60,624,0,214,54,0,222
+no-revocation-check,60,2249,0,1742,60,60,480

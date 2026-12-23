@@ -12,9 +12,12 @@
 - 60초 일회용 토큰: 기관 전용, 항목 지정, relay 인증서에 묶음(RFC 8705).
 - 내용을 못 보는 중계: 기관이 정보주체 공개키로 암호화(JWE)하고 브라우저에서만 복호화합니다.
 - 위변조를 탐지하는 감사 로그: 해시 연결과 DB 밖에 보관하는 서명된 앵커.
+- 동시성: 한꺼번에 온 요구와 철회의 순서를 DB 행 잠금으로 정합니다.
 - 공격 10종(세부 12개)과 방어를 하나씩 끈 변형 11개의 비교 실험, 부하 측정, 철회 동시성 실험.
 
 ## 결과
+시연 영상(30초, 전체 흐름 점검을 녹화해 2배 느리게 한 것): [docs/demo.mp4](docs/demo.mp4)
+
 수치는 실험 결과 파일에서 자동으로 만든 문서에 있습니다: [docs/RESULTS.md](docs/RESULTS.md). 평가 설계와 예상(실험 전 커밋)은 [docs/EVALUATION.md](docs/EVALUATION.md), 핵심 코드 설명은 [docs/CODE_GUIDE.md](docs/CODE_GUIDE.md), 한계는 [docs/PROJECT_BRIEF.md](docs/PROJECT_BRIEF.md)에 있습니다.
 
 ## 구성

@@ -1,0 +1,30 @@
+{
+  "started_at": "2026-12-23T04:42:16.340101+00:00",
+  "finished_at": "2026-12-23T04:49:08+00:00",
+  "jobs": 3,
+  "quick": false,
+  "git_commit": "d33d522",
+  "git_dirty": false,
+  "python": "3.13.18",
+  "java": [
+    "openjdk version \"21.0.13.1\" 2026-11-17",
+    "OpenJDK Runtime Environment (build 21.0.13.1+2-1-24.04.1-Ubuntu)",
+    "OpenJDK 64-Bit Server VM (build 21.0.13.1+2-1-24.04.1-Ubuntu, mixed mode, sharing)"
+  ],
+  "trials": {
+    "T1": 30,
+    "T2": 30,
+    "T3": 30,
+    "T4a": 30,
+    "T4b": 30,
+    "T5": 30,
+    "T6a": 30,
+    "T6b": 30,
+    "T7": 30,
+    "T8": 10,
+    "T9": 30,
+    "T10": 30
+  },
+  "legit_requests": 50,
+  "note": "합성 데이터, 로컬 단일 머신. EVALUATION.md 참고"
+}

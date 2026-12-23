@@ -1,0 +1,8 @@
+scenario,expected_status,expected_failure,observed_status,observed_failure,latency_ms,result
+정상(기준),COMPLETED,,COMPLETED,,671,PASS
+기관 프로세스 종료 → 연결 거부,FAILED,PROVIDER_UNREACHABLE,FAILED,PROVIDER_UNREACHABLE,48,PASS
+기관 재시작 후 새 요구 정상,COMPLETED,,COMPLETED,,417,PASS
+기관 멈춤(응답 없음) → 시간 초과,FAILED,PROVIDER_TIMEOUT,FAILED,PROVIDER_TIMEOUT,3045,PASS
+기관 복구 후 새 요구 정상,COMPLETED,,COMPLETED,,86,PASS
+기관 장애 중에도 범위 밖 요구는 거절,REJECTED,,REJECTED,,0,PASS
+"감사 로그에 장애 기록, 사슬 정상",ok,,failed_events=2 ok=True,,0,PASS

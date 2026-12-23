@@ -9,7 +9,6 @@ target/
 certs/
 node_modules/
 __pycache__/
-results/*.csv
 relay/anchors/
 anchors/
 web/dist/
