@@ -155,11 +155,19 @@ for r in perf:
 speed = statistics.median(v / rps[("full", "16")][k] for k, v in rps[("no-checks", "16")].items())
 tamper = [l for l in summary.splitlines() if l.startswith("| C |")][-1].strip("| ").split(" | ")[1:]
 assert ok_ablation and others_zero and "없음" in diff, "아래 방어별 효과 문장이 결과와 맞지 않는다"
-S = ["공격 성공률입니다(낮을수록 좋음). 판정 기준과 예상은 [실험 전에 커밋](https://github.com/honghonghonggit/Mydata-Relay/commit/ef6aed3)했고, 세 방식에 같은 횟수로 적용했습니다. 위임 개념이 없는 두 방식에는 위임 관련 공격을 없는 자격증명 등 대응하는 공격으로 바꿔 넣었습니다.", "",
-     "| 공격 | 스크래핑 | 단순 토큰 API | Mydata-Relay |", "|---|---|---|---|"]
-S += [f"| {n} | {cell('A', a)} | {cell('B', a)} | {cell('C', a)} |" for a, n in ATTACKS.items() if a != "T10"]
-S += [f"| 감사 로그 변조 (탐지하지 못한 비율) | 탐지 기능 없음 | 탐지 기능 없음 | {cell('C', 'T10')} |", "",
-      f"공격별 {by[('C', 'T1')]['trials']}회(호출 한도 {by[('C', 'T8')]['trials']}회) 시도한 결과라 0%는 \"시도한 범위에서 한 번도 뚫리지 않았다\"는 뜻입니다. 정상 요구 {meta['legit_requests']}건은 모두 전달됐습니다.", "",
+def verdict(sy, a):
+    v = pct(sy, a)
+    return ("막음 " if v == 0 else "뚫림 ") + f"{v:g}%"
+
+# 표에는 방식마다 결과가 갈린 공격만 싣고, 셋 다 막은 공격은 이름만 적는다
+shown = [a for a in ATTACKS if a != "T10" and any(pct(sy, a) != 0 for sy in "ABC")]
+blocked = [n for a, n in ATTACKS.items() if a != "T10" and a not in shown]
+S = ["같은 공격을 세 방식에 같은 횟수로 넣고 성공한 비율을 쟀습니다. 낮을수록 좋습니다.", "",
+     "| 공격 | 스크래핑 | 단순 토큰 API | **Mydata-Relay** |", "|---|---|---|---|"]
+S += [f"| {ATTACKS[a]} | {verdict('A', a)} | {verdict('B', a)} | **{verdict('C', a)}** |" for a in shown]
+S += [f"| 감사 로그를 고치고 들키지 않기 | 탐지 기능 없음 | 탐지 기능 없음 | {cell('C', 'T10')} |", "",
+      f"나머지 {len(blocked)}가지({', '.join(blocked)})는 세 방식 모두 막았습니다. 공격별 {by[('C', 'T1')]['trials']}회(호출 한도 {by[('C', 'T8')]['trials']}회, 로그 변조 {by[('C', 'T10')]['trials']}회) 시도한 결과라 0%는 \"시도한 범위에서 한 번도 뚫리지 않았다\"는 뜻입니다. 정상 요구 {meta['legit_requests']}건은 모두 전달됐습니다.", "",
+      "판정 기준과 예상은 [실험 전에 커밋](https://github.com/honghonghonggit/Mydata-Relay/commit/ef6aed3)했습니다. 위임 개념이 없는 두 방식에는 위임 관련 공격을 없는 자격증명 등 대응하는 공격으로 바꿔 넣었습니다.", "",
       f"- **방어별 효과**: 방어를 하나씩 끈 {sum(1 for x in {r['system'] for r in res} if x.startswith('C-'))}개 변형을 같은 공격으로 비교해, 끈 방어가 맡은 공격만 뚫리는 것을 확인했습니다.",
       f"- **감사 로그**: 변조 {len(tamper)}종 중 {sum(float(t) == 0 for t in tamper)}종을 탐지합니다. 마지막 앵커 이후를 연결까지 맞춰 다시 쓰는 변조는 잡지 못합니다.",
       f"- **철회 동시성**: 철회와 요구를 {cc['full']['trials']}번 부딪쳤을 때 철회 뒤 전달은 {cc['full']['server_violations']}건입니다. 완료 직전 재확인을 끄면 {cc['no-recheck']['server_violations']}건이 나옵니다.",
