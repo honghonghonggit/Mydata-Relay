@@ -119,7 +119,7 @@ function check(name, cond, extra = "") {
   check("전송 내역에 완료와 거절이 보이고 값은 없다", list.includes("COMPLETED") && !values.some((v) => list.includes(v)));
   if (video) await page.screenshot({ path: path.join(video, "screen.png"), fullPage: true });
   await page.locator("#attacks").scrollIntoViewIfNeeded();
-  check("공격 비교 결과표가 보인다", (await page.locator("#attacks tbody tr").count()) === 14);
+  check("공격 비교 결과표가 보인다", (await page.locator("#compare tbody tr").count()) === 12 && (await page.locator("#ablation tbody tr").count()) === 11);
   const noAdmin = sh("curl -s -o /dev/null -w '%{http_code}' --cacert certs/ca.pem --cert certs/agent.pem --key certs/agent-key.pem https://localhost:8443/admin/audit/verify");
   check("대리인 인증서로는 관리자 경로 403", noAdmin === "403");
 
